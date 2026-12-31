@@ -360,14 +360,16 @@ the check needs no library:
 const { signature, ...body } = attestation
 const signer = await recoverMessageAddress({ message: JSON.stringify(body), signature })
 if (signer !== KYA_ATTESTER) throw new Error('not signed by KYA')   // pin the attester you trust
+if (Date.parse(body.expires_at) <= Date.now()) throw new Error('expired, ask again')
 ```
 
 The `attester` field is in the body for **discovery only**. A consumer decides
 which attester it trusts; the payload does not get to decide that for it.
 
-`issued_at` says when the attestation was signed; `evidence.fetched_at` says when
-the chain was actually read. Attestations are point-in-time and carry no
-expiry: consumers set their own freshness policy from those two timestamps.
+`issued_at` says when the attestation was signed, `expires_at` when to stop
+relying on it, ten minutes later. `evidence.fetched_at` says when the chain was
+actually read and `source` how: `live`, `cache` or `fixture`. All four are signed.
+The `X-KYA-Source` header repeats `source` for callers that read only headers.
 
 ---
 
@@ -478,7 +480,7 @@ pass itself off as a fresh read.
 | Blockscout hangs | 8 s timeout, 2 attempts → ~17 s, then the same fallback: replay if a capture exists, else `502` / `503` | No |
 | Blockscout rate-limits (429) | up to 3 dedicated retries honouring `Retry-After`, then the normal *retry* budget | No |
 | Bad or missing API key (401/402) | thrown immediately, no retry, with the actionable message | No |
-| `ATTESTER_PRIVATE_KEY` missing or malformed | `ConfigError` **at boot**: the process refuses to start | Nothing ever ran |
+| `ATTESTER_PRIVATE_KEY` missing or malformed | `ConfigError` **at boot**: the server refuses to start, and `kyaGate()` refuses to mount | Nothing ever ran |
 | Offline mode, no fixture for the address | The server tries `data/fixtures/`, then `data/cache/` **at any age**, and only then answers `404` (`503` at the gate). A cache replay is labelled `X-KYA-Source: cache`, never passed off as a fixture or as a live read | No |
 | Unexpected error inside verify | `500`, *"payment refused before settlement"* | No |
 | **The whole KYA service is down** | The gate is middleware inside the seller's process: if `verify()` cannot answer, every paying request is refused `503` before settlement | No |

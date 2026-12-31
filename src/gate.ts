@@ -50,7 +50,7 @@ import type { NextFunction, Request, RequestHandler, Response } from 'express'
 import { getAddress, isAddress, type Address } from 'viem'
 
 import { BlockscoutError } from './blockscout.js'
-import { verify, type Verification } from './verify.js'
+import { requireVerifyConfig, verify, type Verification } from './verify.js'
 
 export const PAYMENT_HEADER = 'PAYMENT-SIGNATURE'
 export const VERDICT_HEADER = 'X-KYA-Verdict'
@@ -96,6 +96,8 @@ function short(address: string): string {
 }
 
 export function kyaGate(options: GateOptions = {}): RequestHandler {
+  // A seller missing a key learns it when the gate mounts, not on the first payer.
+  if (options.verify === undefined) requireVerifyConfig()
   const check = options.verify ?? verify
   const log = options.log ?? console.log
 

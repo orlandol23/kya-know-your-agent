@@ -8,7 +8,7 @@
  *     signals: { age_days, first_seen, tx_count, tx_count_exact,
  *                distinct_counterparties, txs_24h, txs_7d, burst_ratio, funding },
  *     evidence: { chain_id, blockscout_url, window, fetched_at },
- *     attester, issued_at,
+ *     source, attester, issued_at, expires_at,
  *     signature
  *   }
  *
@@ -21,6 +21,10 @@
  *   const { signature, ...body } = attestation
  *   const signer = await recoverMessageAddress({ message: JSON.stringify(body), signature })
  *
+ * `source` and `expires_at` are signed so they travel with the attestation. A
+ * label that lives only in a response header is lost the moment somebody
+ * forwards the body, and a signature with no expiry vouches forever.
+ *
  * The signature is EIP-191 (personal_sign) over that string. The attester's
  * address is in the body for discovery only; a consumer must still pin the
  * address it trusts. Nothing here talks to the network.
@@ -30,8 +34,9 @@ import { recoverMessageAddress, type Address, type Hex } from 'viem'
 import { privateKeyToAccount, type PrivateKeyAccount } from 'viem/accounts'
 
 import { WINDOW_MAX_TXS, chainId } from './blockscout.js'
-import { ConfigError } from './config.js'
+import { ATTESTATION_TTL_MS, ConfigError } from './config.js'
 import type { FundingClass, FundingProvenance } from './funding.js'
+import type { HistorySource } from './history.js'
 import type { Signals } from './signals.js'
 import type { Verdict, VerdictName } from './verdict.js'
 
@@ -91,8 +96,12 @@ export type AttestationBody = {
   reasons: string[]
   signals: AttestedSignals
   evidence: AttestedEvidence
+  /** live = read now, cache = an earlier read, fixture = a committed dated capture. */
+  source: HistorySource
   attester: Address
   issued_at: string
+  /** After this instant the verdict must be asked for again. */
+  expires_at: string
 }
 
 export type Attestation = AttestationBody & { signature: Hex }
@@ -136,13 +145,15 @@ export function canonicalize(body: AttestationBody): string {
 }
 
 /** signals + funding + verdict -> the body, in the wire format. Pure. */
-export function buildAttestationBody(
-  signals: Signals,
-  funding: FundingProvenance,
-  verdict: Verdict,
-  attester: Address,
-  issuedAt: string,
-): AttestationBody {
+export function buildAttestationBody(input: {
+  signals: Signals
+  funding: FundingProvenance
+  verdict: Verdict
+  source: HistorySource
+  attester: Address
+  issuedAt: Date
+}): AttestationBody {
+  const { signals, funding, verdict, source, attester, issuedAt } = input
   return {
     address: signals.address as Address,
     verdict: verdict.verdict,
@@ -175,8 +186,10 @@ export function buildAttestationBody(
       window: { size: signals.windowSize, max: WINDOW_MAX_TXS, capped: signals.windowIsCapped },
       fetched_at: signals.fetchedAt,
     },
+    source,
     attester,
-    issued_at: issuedAt,
+    issued_at: issuedAt.toISOString(),
+    expires_at: new Date(issuedAt.getTime() + ATTESTATION_TTL_MS).toISOString(),
   }
 }
 
@@ -194,7 +207,7 @@ export async function signAttestation(
 }
 
 /**
- * Who signed this attestation. Same three lines as the README, so anyone can
+ * Who signed this attestation. Same recovery as in the README, so anyone can
  * see the check is real. Compare the result with the attester you trust.
  */
 export async function recoverAttester(attestation: Attestation): Promise<Address> {

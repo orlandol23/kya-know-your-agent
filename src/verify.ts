@@ -7,7 +7,7 @@
  * Only the load touches the network, and in offline mode not even that: it
  * replays a committed fixture (see history.ts). Everything after it is pure
  * and deterministic: same history in, same attestation body out (modulo
- * issued_at).
+ * issued_at and expires_at).
  */
 
 import { getAddress, isAddress, type Address } from 'viem'
@@ -83,7 +83,14 @@ export async function verify(input: unknown, options: VerifyOptions = {}): Promi
   const breakdown = scoreAddress(signals, funding)
   const verdict = decide(breakdown)
 
-  const body = buildAttestationBody(signals, funding, verdict, account.address, new Date().toISOString())
+  const body = buildAttestationBody({
+    signals,
+    funding,
+    verdict,
+    source,
+    attester: account.address,
+    issuedAt: new Date(),
+  })
   const attestation = await signAttestation(body, account)
 
   return { address, source, capturedAt, signals, funding, breakdown, verdict, attestation }

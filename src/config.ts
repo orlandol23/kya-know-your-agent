@@ -139,6 +139,13 @@ export const CADENCE_PENALTY = {
   burstMultiplier: 0.85,
 } as const
 
+/**
+ * CHOSEN. How long an attestation may be relied on after it is signed. Equal to
+ * the cache TTL on purpose: ten minutes is how long this service trusts its own
+ * reading of the chain, so it asks nobody else to trust it for longer.
+ */
+export const ATTESTATION_TTL_MS = 10 * 60_000
+
 /*
  * ── MEASURED, verdict cutoffs, 2026-08-16 ───────────────────────────────────
  * Output of `npx tsx scripts/calibrate.ts` over the committed data/signals.csv.
