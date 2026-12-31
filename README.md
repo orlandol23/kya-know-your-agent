@@ -4,6 +4,10 @@
 
 **On-chain reputation for AI agents that pay through x402.**
 
+> **Finished, December 2026.** Built for a hackathon, fixed after its review, and
+> closed on purpose. The code works and its tests run, but nobody maintains it.
+> [What is left open](#closing-note) is at the end.
+
 AI agents already buy services with stablecoins over x402: 7M+ transactions in
 a rolling 30-day window (x402scan, Aug 2026), and over 100M cumulative for the
 protocol (Chainalysis, Coinbase, agenteconomy.to), at a sub-dollar average
@@ -36,29 +40,6 @@ it in a browser on every change, and `.github/workflows/pages.yml` publishes it
 to GitHub Pages when started by hand.
 
 To check any other address, run the server itself: see [Try it](#try-it).
-
-### The deployment that used to exist
-
-A public deployment on Railway ran from August 2026 and is offline since December
-2026. Its attester was `0xb6dFf3cf677d1567290be23C283171Accf89dEB7`: pin that
-address to check signatures it issued. It is published here, out of band, on
-purpose: "verifiable without trusting this API" only means something if the API
-does not get to tell you whose signature to trust. It is **not** the attester in
-the examples below, which is a local development key, nor the one in the static
-demo, whose key is generated for the build and thrown away.
-
-It served `GET /verify` and the split-screen UI at `/`. The x402 gate demo under
-`demo/` was never hosted: it is a seller process plus a payment facilitator and
-runs locally.
-
-A server put up again keeps the same default limits: 500 live verifications a
-day. Past that the service keeps answering, but
-replays a committed dated capture instead of reading Blockscout and says so in
-the headers (`X-KYA-Source: fixture`, `X-KYA-Degraded: budget`). Every response
-carries `X-KYA-Source: live | cache | fixture`, so a caller can always tell
-which one answered. Also per IP: 30 `/verify` requests a minute, past which the
-rest of that minute gets `429` with `RateLimit-*` and `Retry-After` headers,
-so no single caller can spend the whole day's budget for everyone else.
 
 ## Documentation
 
@@ -360,6 +341,29 @@ getting `429` instead of a fixture), and deliberate mutations to `config.ts`, `v
 set because one is cancelled by an exchange funder at level 1.0 and the other by
 the EPS floor.
 
+## The deployment that used to exist
+
+A public deployment on Railway ran from August 2026 and is offline since December
+2026. Its attester was `0xb6dFf3cf677d1567290be23C283171Accf89dEB7`: pin that
+address to check signatures it issued. It is published here, out of band, on
+purpose: "verifiable without trusting this API" only means something if the API
+does not get to tell you whose signature to trust. It is **not** the attester in
+the examples above, which is a local development key, nor the one in the static
+demo, whose key is generated for the build and thrown away.
+
+It served `GET /verify` and the split-screen UI at `/`. The x402 gate demo under
+`demo/` was never hosted: it is a seller process plus a payment facilitator and
+runs locally.
+
+A server put up again keeps the same default limits: 500 live verifications a
+day. Past that the service keeps answering, but
+replays a committed dated capture instead of reading Blockscout and says so in
+the headers (`X-KYA-Source: fixture`, `X-KYA-Degraded: budget`). Every response
+carries `X-KYA-Source: live | cache | fixture`, so a caller can always tell
+which one answered. Also per IP: 30 `/verify` requests a minute, past which the
+rest of that minute gets `429` with `RateLimit-*` and `Retry-After` headers,
+so no single caller can spend the whole day's budget for everyone else.
+
 ## Related work
 
 Credential systems (Visa TAP, Mastercard Verifiable Intent, Skyfire
@@ -380,13 +384,40 @@ keeps sanctions in a binary gate outside the score, and derives its
 thresholds from a committed labeled set. No issuer, no registry, no
 prior x402 history required.
 
-## Deliberately not in v0.1
+## Deliberately not built
 
 No LLM. No agent: this is the verification primitive, not a wallet with a
-chatbot. Roadmap, in order: a counterparty signal (measured and deferred, the
-popularity source times out on Base, see DECISIONS.md D17), a user rating layer
-where only addresses that actually paid an agent can rate it, ecosystem
-familiarity, an EIP-712 attestation a Solidity contract can consume, and a ZK
-credential binding an agent to its principal.
+chatbot. Ideas that stayed ideas: a counterparty signal (measured and deferred,
+the popularity source times out on Base, see DECISIONS.md D17), a user rating
+layer where only addresses that actually paid an agent can rate it, an EIP-712
+attestation a Solidity contract can consume, and a ZK credential binding an agent
+to its principal.
 
-Built solo in 14 days for the Borderless Web3 hackathon (Aug 2026).
+## Closing note
+
+Built solo in 14 days for the Borderless Web3 hackathon (August 2026). In
+December 2026 the jury's security finding was fixed, the payment layer moved to
+x402 v2, and the project was closed. Card networks and identity vendors are
+working on the same question with a distribution no solo project has.
+
+**Left open, so nobody trusts it by accident:**
+
+- The OFAC list is a snapshot from 7 August 2026, and the exchange labels are from
+  January 2026. Do not use either for real compliance.
+- Thresholds come from 30 addresses. That is enough to show the method and too few
+  to rely on.
+- The queue that paces Blockscout calls has no cap, so a burst of real payers waits
+  longer than it should.
+- The demo simulates settlement by default, and with `--real` it knows only Base
+  Sepolia, a testnet.
+
+**What I learned.** Authorization and cost are different gates. My first design
+answered "who can be charged" and I called it safe. It said nothing about "who can
+make me spend", and that is where the hole was. Measuring also cost me two of my
+four signals: they looked right and did not separate the data, so they carry
+weight zero.
+
+**What I would do differently.** Put the gate in front of one real seller before
+writing the score. Sign a real payment in the first end-to-end test, instead of
+counting calls on a stand-in. Ship the demo as a static page from day one, because
+a public server is a key to guard and a bill to watch.

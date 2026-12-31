@@ -2,6 +2,11 @@
 
 Guidance for Claude Code when working in this repository.
 
+## Status
+
+Finished in December 2026. The README's closing note lists what stays open. Fix
+what is wrong; do not start new features without the owner asking.
+
 ## Commit and PR conventions
 
 Commits are authored as `Orlando Fernandes
