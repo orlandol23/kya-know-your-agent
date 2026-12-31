@@ -44,13 +44,14 @@ Time order, not middleware order. The diagram below numbers the middlewares in
 the order they are *mounted*; this is the order things actually happen in.
 
 1. **The agent asks for the resource and offers no payment.** `GET /chem`, no
-   `X-PAYMENT` header.
+   `PAYMENT-SIGNATURE` header.
 2. **The payment middleware quotes a price.** `402 Payment Required`, saying what
    to pay, in what token, on what network. This is how an x402 client discovers
    the price; it is not an error. The gate never runs.
 3. **The agent signs a payment and asks again.** It signs an EIP-3009
    authorization offline (no gas, no funds moved, so even a zero-balance wallet
-   can do it) and repeats `GET /chem` with the signed payload in `X-PAYMENT`.
+   can do it) and repeats `GET /chem` with the signed payload in
+   `PAYMENT-SIGNATURE`.
 4. **The payment middleware verifies it.** The facilitator checks the signature,
    the amount, the recipient and the validity window. A payment nobody signed
    stops here with `402`, having cost the seller nothing.
@@ -67,7 +68,7 @@ the order they are *mounted*; this is the order things actually happen in.
    payment middleware holds back.
 8. **Settlement happens last.** Only for a response below 400 does the payment
    middleware ask the facilitator to submit the transfer on-chain. The `200` goes
-   back with `X-PAYMENT-RESPONSE`.
+   back with `PAYMENT-RESPONSE`.
 
 The whole design is step 5 landing between step 4 and step 8.
 
@@ -97,14 +98,14 @@ actually poke at. The gate is the interesting half, and it is about 150 lines of
 ```
   AGENT (buyer)                SELLER'S PROCESS                          CHAIN / OFF-CHAIN
                     ┌────────────────────────────────────────────┐
-   GET /chem   ─────┼──► [1] paymentMiddleware (x402-express)    │
+   GET /chem   ─────┼──► [1] paymentMiddleware (@x402/express)   │
    (no payment)     │             │                              │
-   402  ◄───────────┼─────────────┘ "$0.001 USDC on base-sepolia"│
+   402  ◄───────────┼─────────────┘ "$0.001 USDC on eip155:84532"│
                     │                                            │
    ── signs an EIP-3009 authorization offline, retries ──        │
                     │                                            │
    GET /chem   ─────┼──► [1] paymentMiddleware: VERIFY ──────────┼──► x402 facilitator
-   X-PAYMENT: …     │             │                              │
+   PAYMENT-SIGNATURE│             │                              │
                     │     forged  │  signed                      │
    402  ◄───────────┼─────────────┤                              │
                     │             ▼                              │
@@ -119,7 +120,7 @@ actually poke at. The gate is the interesting half, and it is about 150 lines of
    + attestation    │     [3] handler → 200 body                 │
                     │             ▼                              │
                     │     [1'] paymentMiddleware: SETTLE ────────┼──► USDC transfer
-   200  ◄───────────┼──── + X-PAYMENT-RESPONSE                   │    (x402 facilitator)
+   200  ◄───────────┼──── + PAYMENT-RESPONSE                     │    (x402 facilitator)
                     └────────────────────────────────────────────┘
 
    ══ 402 and 403 exit above SETTLE ══════════════════════════► NOTHING SETTLES
@@ -129,14 +130,17 @@ actually poke at. The gate is the interesting half, and it is about 150 lines of
 middleware, not a promise:
 
 ```ts
-app.use(paymentMiddleware(payTo, { … }))    // 1. verify now, settle AFTER the handler
+app.use(paymentMiddleware(routes, server))  // 1. verify now, settle AFTER the handler
 app.get('/chem', kyaGate(), handler)        // 2. who signed, 3. served only past both
 ```
 
-`x402-express` holds the response back, looks at its status, and calls settle
+`@x402/express` holds the response back, looks at its status, and calls settle
 only below 400. A gate `403` therefore never reaches the settle call.
 `test/gate-order.test.ts` counts settlements for both outcomes: zero for a
-refused payer, one for a served payer.
+refused payer, one for a served payer. This is the `authorization` payment flow,
+the default for the `exact` scheme. x402 v2 also has `upfront` and `escrow`, which
+settle before any handler runs: on a route configured that way a `403` still
+blocks the resource, but the money has already moved.
 
 **Why the gate is not first.** It used to be. The argument then was that a forged
 `from` never settles, which is true and answers only who can be *charged*. It
@@ -146,13 +150,14 @@ gate then failed closed for every real buyer. The hackathon jury found it. The
 route scope matters as much as the order, because a bare `app.use(kyaGate())`
 also runs on routes the payment middleware ignores.
 
-**Three things the gate does not do, by design:**
+**Four things the gate does not do, by design:**
 
 | Situation | What happens | Why |
 |---|---|---|
-| No `X-PAYMENT` header | On a paid route the payment middleware already answered `402`. Elsewhere the gate calls `next()` | There is no payer to check. |
-| Payment verified, payer unreadable | `403` | The payment is good, so letting it through would serve an agent nobody checked. The gate never invents a verdict for a payer it cannot name. |
-| Payer present | Reads `payload.authorization.from` **without checking the signature over it** | The payment middleware ahead of it did. Duplicating the check buys nothing as long as the mount order holds, which is why a test holds it. |
+| No `PAYMENT-SIGNATURE` header | On a paid route the payment middleware already answered `402`. Elsewhere the gate calls `next()` | There is no payer to check. |
+| Payment verified, payer unreadable | `403` | The payment is good, so letting it through would serve an agent nobody checked. The gate never invents a verdict for a payer it cannot name. This covers a payload carrying two authorizations, only one of which was verified. |
+| Payer present | Reads the payer from the EIP-3009 or Permit2 authorization **without checking the signature over it** | The payment middleware ahead of it did. Duplicating the check buys nothing as long as the mount order holds, which is why a test holds it. |
+| A v1 `X-PAYMENT` header | Ignored | The v2 middleware does not verify it. Reading it would let a payer sign one header with a bad wallet and name a trusted one in the other. |
 
 **Verdict handling:** only `suspicious` blocks. `trusted` and `unknown` both pass
 through with an `X-KYA-Verdict` header, and the gate stores the full verification
@@ -168,7 +173,7 @@ is also what `GET /verify` and the CLI call. There is exactly one definition of
 "verify" in the codebase.
 
 ```
-   X-PAYMENT header (base64 JSON)
+   PAYMENT-SIGNATURE header (base64 JSON)
         │  payerFromPaymentHeader()                              gate.ts
         ▼
    payer 0x…
@@ -375,7 +380,7 @@ expiry: consumers set their own freshness policy from those two timestamps.
 | Exchange identity of a funder | **Dune Spellbook**, model `cex_evms.addresses` | commit `9f61b0d` (2026-01-28), **4,957 addresses across 328 exchanges**, committed as `data/cex-addresses-evm.json`, rebuildable byte-for-byte by `scripts/build-cex-labels.ts`. Licence: BUSL 1.1, Dune Analytics AS, Change Date 2027-03-03 | 0 requests (in-process lookup) |
 | Mixer denylist | this project's own policy list, 3 Tornado Cash contracts verified on chain 1 on 2026-08-16 | static map in `src/funding.ts`. None is deployed at the same address on Base, so on Base this branch does not fire today: an L1 mixer withdrawal that was later bridged is **not** caught | 0 requests |
 | Exchange-class fallback | behavioural heuristic derived from the D2 harvest, fixed before looking at the result: an EOA with > 1M transactions on Base that was the first inbound source for ≥ 3 of 74 sampled wallets | 3 addresses in `src/funding.ts`; 2 of the 3 were later confirmed by the Dune list as Binance 76 and Bybit 6, the third is unnamed, not refuted | 0 requests |
-| Payer identity | **x402 v1 `X-PAYMENT` header**, base64 JSON, field `payload.authorization.from` | supplied by the paying client; signature checked by the payment middleware before the gate runs | 0 requests |
+| Payer identity | **x402 v2 `PAYMENT-SIGNATURE` header**, base64 JSON, field `payload.authorization.from` (EIP-3009) or `payload.permit2Authorization.from` (Permit2) | supplied by the paying client; signature checked by the payment middleware before the gate runs | 0 requests |
 | Evidence link | `base.blockscout.com` public explorer | string only, **never called** | 0 requests |
 
 Calibration inputs, off the hot path entirely: `data/addresses.csv` (the frame:
@@ -523,7 +528,7 @@ Ten terms this document uses without stopping to explain them.
 
 **x402**: An HTTP payment protocol. The server answers `402 Payment Required`
 with a price; the client repeats the request carrying a signed payment in an
-`X-PAYMENT` header. Contributed by Coinbase to the x402 Foundation under the
+`PAYMENT-SIGNATURE` header. Contributed by Coinbase to the x402 Foundation under the
 Linux Foundation in 2026. KYA sits between its verify and settle steps and
 changes nothing about either.
 

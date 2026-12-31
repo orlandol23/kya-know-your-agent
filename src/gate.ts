@@ -7,8 +7,10 @@
  * It sits between verifying the payment and settling it. Two questions decide
  * that position, and they are not the same question:
  *
- *   Who can be CHARGED? x402-express settles only after a response below 400,
- *   so a 403 from here means the refused agent paid nothing.
+ *   Who can be CHARGED? @x402/express settles only after a response below 400,
+ *   so a 403 from here means the refused agent paid nothing. That holds for the
+ *   `authorization` payment flow, the default for `exact`. A route set to the
+ *   `upfront` or `escrow` flow settles before any handler runs, gate included.
  *
  *   Who can make the seller SPEND? One verdict costs six metered Blockscout
  *   calls. Mounted ahead of the payment middleware, this reads a payer address
@@ -16,9 +18,14 @@
  *   it runs behind it, and only on the paid route: an app.use() would also run
  *   on routes x402 does not guard. test/gate-order.test.ts counts the calls.
  *
- * What it reads: the x402 v1 `X-PAYMENT` header, base64 JSON, payer address at
- * `payload.authorization.from`. It does not check the signature over it. The
- * payment middleware already has, which is why the mount order is not optional.
+ * What it reads: the x402 v2 `PAYMENT-SIGNATURE` header, base64 JSON, payer at
+ * `payload.authorization.from` (EIP-3009) or `payload.permit2Authorization.from`
+ * (Permit2). It does not check the signature over it. The payment middleware
+ * already has, which is why the mount order is not optional.
+ *
+ * Only that one header. Also accepting v1's `X-PAYMENT` would let a payer sign
+ * one header with a bad wallet and name a trusted one in the other: the gate
+ * would judge a header nobody verified.
  *
  * Decision, from src/verify.ts, the same pipeline as GET /verify:
  *
@@ -45,7 +52,7 @@ import { getAddress, isAddress, type Address } from 'viem'
 import { BlockscoutError } from './blockscout.js'
 import { verify, type Verification } from './verify.js'
 
-export const PAYMENT_HEADER = 'X-PAYMENT'
+export const PAYMENT_HEADER = 'PAYMENT-SIGNATURE'
 export const VERDICT_HEADER = 'X-KYA-Verdict'
 
 export type GateOptions = {
@@ -55,10 +62,14 @@ export type GateOptions = {
   log?: (line: string) => void
 }
 
+const asRecord = (value: unknown): Record<string, unknown> | null =>
+  value !== null && typeof value === 'object' ? (value as Record<string, unknown>) : null
+
 /**
- * The payer address inside an x402 v1 X-PAYMENT header, checksummed, or null
- * when the header is not base64 JSON with an EVM address at
- * payload.authorization.from. Pure; never throws.
+ * The payer address inside an x402 v2 PAYMENT-SIGNATURE header, checksummed, or
+ * null when the header names no EVM payer. A payload carrying both kinds of
+ * authorization is null too: only one of them was verified, and guessing which
+ * would let the other one name anybody. Pure; never throws.
  */
 export function payerFromPaymentHeader(header: string): Address | null {
   let decoded: unknown
@@ -67,12 +78,9 @@ export function payerFromPaymentHeader(header: string): Address | null {
   } catch {
     return null
   }
-  if (decoded === null || typeof decoded !== 'object') return null
-  const payload = (decoded as { payload?: unknown }).payload
-  if (payload === null || typeof payload !== 'object') return null
-  const authorization = (payload as { authorization?: unknown }).authorization
-  if (authorization === null || typeof authorization !== 'object') return null
-  const from = (authorization as { from?: unknown }).from
+  const payload = asRecord(asRecord(decoded)?.payload)
+  if (payload === null || ('authorization' in payload && 'permit2Authorization' in payload)) return null
+  const from = asRecord(payload.authorization ?? payload.permit2Authorization)?.from
   if (typeof from !== 'string' || !isAddress(from, { strict: false })) return null
   return getAddress(from)
 }

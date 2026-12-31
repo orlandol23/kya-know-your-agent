@@ -39,13 +39,13 @@ bilingual headings.
 ## Stack
 
 TypeScript on Node 22+, run through `tsx` with no build step. `viem` for chain
-reads, `express` for the server, Blockscout as the data source, x402 as the
-payment layer being scored.
+reads, `express` for the server, Blockscout as the data source, x402 v2
+(`@x402/*`) as the payment layer being scored.
 
 ## Commands
 
 ```bash
-npm test                    # tsx --test, 9 tests: no key, no outside network
+npm test                    # tsx --test, 10 tests: no key, no outside network
 npm run typecheck           # tsc --noEmit
 npm run start:offline       # GET /verify plus the demo UI at :3000
 npm run demo:agents:offline # two agents side by side
@@ -71,6 +71,8 @@ variable.
 - The gate mounts BEHIND the payment middleware and only on the paid route.
   Ahead of it, a header nobody signed spends Blockscout credit.
   `test/gate-order.test.ts` fails if that order comes back.
+- The gate reads one header, `PAYMENT-SIGNATURE`. Do not add `X-PAYMENT` back:
+  two accepted headers let a payer sign one and name somebody else in the other.
 - The gate fails closed and runs inside a seller's own process against their own
   key. Leave that property alone.
 - The OFAC list is a committed snapshot and goes stale. Refreshing it is an

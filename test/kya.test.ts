@@ -110,8 +110,9 @@ test('payerFromPaymentHeader returns null on every degenerate input', () => {
   const b64 = (value: unknown): string => Buffer.from(JSON.stringify(value)).toString('base64')
   const lower = '0xea258496a9311ffe29cdf920ca0e8bb4b41c9f04'
 
-  // The one good case, and it comes back checksummed.
+  // The two good cases, EIP-3009 and Permit2, and they come back checksummed.
   assert.equal(payerFromPaymentHeader(b64({ payload: { authorization: { from: lower } } })), ESTABLISHED)
+  assert.equal(payerFromPaymentHeader(b64({ payload: { permit2Authorization: { from: lower } } })), ESTABLISHED)
 
   const degenerate: [string, string][] = [
     ['empty string', ''],
@@ -132,6 +133,7 @@ test('payerFromPaymentHeader returns null on every degenerate input', () => {
     ['from is an object', b64({ payload: { authorization: { from: {} } } })],
     ['from is not hex', b64({ payload: { authorization: { from: 'not-an-address' } } })],
     ['from is too short', b64({ payload: { authorization: { from: `0x${'1'.repeat(39)}` } } })],
+    ['two authorizations', b64({ payload: { authorization: { from: lower }, permit2Authorization: { from: FRESH } } })],
     ['from is too long', b64({ payload: { authorization: { from: `0x${'1'.repeat(41)}` } } })],
   ]
 

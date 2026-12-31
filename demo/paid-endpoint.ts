@@ -9,20 +9,19 @@
  *
  * The gate runs between verifying the payment and settling it:
  *
- *   app.use(paymentMiddleware(...))            x402-express: is this payment signed
+ *   app.use(paymentMiddleware(...))            @x402/express: is this payment signed
  *   app.get('/chem', kyaGate(), handler)       who signed it, 403 if suspicious
  *
- * x402-express settles only after a response below 400, so a 403 from the gate
+ * @x402/express settles only after a response below 400, so a 403 from the gate
  * means the rejected agent pays nothing. Reputation is read from Base MAINNET
  * (the agent's real history); the payment runs on Base SEPOLIA with the same
  * address.
  *
- * Two modes, same gate, same x402-express middleware, same routes:
+ * Two modes, same gate, same @x402/express middleware, same routes:
  *
- *   default   settlement SIMULATED. x402-express is pointed at a stub
- *             facilitator served by this same process: /verify checks the
- *             signature, /settle moves nothing. No testnet funds needed.
- *             The X-PAYMENT-RESPONSE header carries `simulated: true`.
+ *   default   settlement SIMULATED by an in-process stub facilitator: it checks
+ *             the signature and moves nothing. No testnet funds needed. The
+ *             PAYMENT-RESPONSE header carries `extra.simulated: true`.
  *   --real    settlement REAL through https://x402.org/facilitator on Base
  *             Sepolia. The paying wallet needs Sepolia USDC and DEMO_PAY_TO
  *             should be an address you control.
@@ -37,9 +36,11 @@
 
 import { fileURLToPath } from 'node:url'
 
+import { HTTPFacilitatorClient, x402ResourceServer, type FacilitatorClient } from '@x402/core/server'
+import { ExactEvmScheme } from '@x402/evm/exact/server'
+import { paymentMiddleware } from '@x402/express'
 import express, { type Request, type Response } from 'express'
 import type { Address } from 'viem'
-import { paymentMiddleware, type Network } from 'x402-express'
 
 import { attesterAccount } from '../src/attest.js'
 import { chainId } from '../src/blockscout.js'
@@ -47,10 +48,9 @@ import { ConfigError, loadDotEnv } from '../src/config.js'
 import { kyaGate, type GateOptions, type GateResult } from '../src/gate.js'
 import { isOffline, listFixtures, setOffline } from '../src/history.js'
 import { requireVerifyConfig } from '../src/verify.js'
-import { stubFacilitator } from './facilitator.js'
+import { NETWORK, stubFacilitator } from './facilitator.js'
 
 const DEFAULT_PORT = 4021
-const NETWORK: Network = 'base-sepolia'
 const PRICE = '$0.001'
 const REAL_FACILITATOR = 'https://x402.org/facilitator'
 
@@ -72,7 +72,7 @@ function answer(): string {
 
 export type PaidEndpointOptions = {
   payTo: Address
-  facilitatorUrl: `${string}://${string}`
+  facilitator: FacilitatorClient
   gate?: GateOptions
 }
 
@@ -85,18 +85,14 @@ export function buildPaidEndpoint(options: PaidEndpointOptions): express.Express
   //    signature is not the payer's. Settles only after a response below 400.
   app.use(
     paymentMiddleware(
-      options.payTo,
       {
         'GET /chem': {
-          price: PRICE,
-          network: NETWORK,
-          config: {
-            description: 'Chemistry model inference (demo)',
-            mimeType: 'application/json',
-          },
+          accepts: { scheme: 'exact', price: PRICE, network: NETWORK, payTo: options.payTo },
+          description: 'Chemistry model inference (demo)',
+          mimeType: 'application/json',
         },
       },
-      { url: options.facilitatorUrl },
+      new x402ResourceServer(options.facilitator).register(NETWORK, new ExactEvmScheme()),
     ),
   )
 
@@ -131,18 +127,12 @@ function main(): void {
 
   const listenPort = port()
   const receiver = payTo()
-  const app = express()
-  if (!isReal) app.use('/facilitator', stubFacilitator())
-  app.use(
-    buildPaidEndpoint({
-      payTo: receiver,
-      facilitatorUrl: isReal ? REAL_FACILITATOR : `http://localhost:${listenPort}/facilitator`,
-    }),
-  )
+  const facilitator = isReal ? new HTTPFacilitatorClient({ url: REAL_FACILITATOR }) : stubFacilitator()
+  const app = buildPaidEndpoint({ payTo: receiver, facilitator })
 
   app.listen(listenPort, () => {
     console.log(`KYA demo · paid endpoint  GET http://localhost:${listenPort}/chem?q=...`)
-    console.log(`  price        ${PRICE} USDC on ${NETWORK}   pay to ${receiver}`)
+    console.log(`  price        ${PRICE} USDC on Base Sepolia (${NETWORK})   pay to ${receiver}`)
     console.log(`  settlement   ${isReal ? `REAL via ${REAL_FACILITATOR}` : 'SIMULATED (stub facilitator, no funds move; run with --real for x402.org)'}`)
     console.log(`  reputation   Base mainnet, chain ${chainId()}, via KYA gate before settlement` + (isOffline() ? `   OFFLINE: replaying ${listFixtures().length} fixture(s), no network` : ''))
     console.log('')

@@ -9,15 +9,15 @@
  * The 403 arrives BEFORE settlement: the fresh agent signs a payment, the gate
  * refuses it, and no USDC moves. The reason is in the response body.
  *
- * How each agent pays. An agent WITH a private key is a real x402-fetch client:
+ * How each agent pays. An agent WITH a private key is a real @x402/fetch client:
  * it gets the 402, signs the EIP-3009 authorization and retries with the
- * X-PAYMENT header. Signing is offline, so a wallet with zero funds can do it,
+ * PAYMENT-SIGNATURE header. Signing is offline, so a wallet with zero funds can do it,
  * which is exactly what a fresh wallet is. An agent WITHOUT a key sends a
- * synthetic X-PAYMENT header: same wire format, real address, placeholder
+ * synthetic PAYMENT-SIGNATURE header: same wire format, real address, placeholder
  * signature. Only the simulated facilitator accepts that; it exists because
  * the established address is a third party's and its key is not ours.
  *
- * So by default: fresh = real x402-fetch client, established = synthetic
+ * So by default: fresh = real @x402/fetch client, established = synthetic
  * header, endpoint in simulated-settlement mode. Either way the gate reads the
  * same header field and runs the same code.
  *
@@ -37,24 +37,32 @@
 
 import { randomBytes } from 'node:crypto'
 
+import { decodePaymentRequiredHeader, decodePaymentResponseHeader, encodePaymentSignatureHeader } from '@x402/core/http'
+import type { PaymentRequired, PaymentRequirements } from '@x402/core/types'
+import { ExactEvmScheme } from '@x402/evm/exact/client'
+import { wrapFetchWithPayment, x402Client } from '@x402/fetch'
 import type { Address, Hex } from 'viem'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
-import { createSigner, decodeXPaymentResponse, wrapFetchWithPayment } from 'x402-fetch'
 
 import { loadDotEnv } from '../src/config.js'
 import { PAYMENT_HEADER, VERDICT_HEADER } from '../src/gate.js'
-import { ESTABLISHED_ADDRESS, FRESH_FIXTURE_ADDRESS, PLACEHOLDER_SIGNATURE } from './facilitator.js'
+import {
+  ESTABLISHED_ADDRESS,
+  FRESH_FIXTURE_ADDRESS,
+  NETWORK,
+  PLACEHOLDER_SIGNATURE,
+  type ExactPayload,
+} from './facilitator.js'
 
 loadDotEnv()
 
 const REAL = process.argv.includes('--real')
 const OFFLINE = process.argv.includes('--offline')
-const NETWORK = 'base-sepolia'
 
 type Agent = {
   name: string
   address: Address
-  /** Present -> real x402-fetch client. Absent -> synthetic header. */
+  /** Present -> real @x402/fetch client. Absent -> synthetic header. */
   key: Hex | undefined
   expect: 200 | 403
 }
@@ -99,68 +107,71 @@ function agents(): Agent[] {
   return list
 }
 
+/** The price the endpoint quoted, from the 402 it answered. */
+function quote(response: Response): { required: PaymentRequired; option: PaymentRequirements } {
+  const header = response.headers.get('PAYMENT-REQUIRED')
+  if (header === null) throw new Error('402 without a PAYMENT-REQUIRED header')
+  const required = decodePaymentRequiredHeader(header)
+  const option = required.accepts.find(({ scheme, network }) => scheme === 'exact' && network === NETWORK)
+  if (option === undefined) throw new Error(`no exact-scheme payment offered on ${NETWORK}`)
+  return { required, option }
+}
+
+function logQuote({ amount, network }: PaymentRequirements, nextStep: string): void {
+  console.log(`    402  payment required: ${Number(amount) / 1e6} USDC on ${network}`)
+  console.log(`         ${nextStep}`)
+}
+
 /** Log every hop, so the 402 -> pay -> retry sequence is visible on screen. */
-function loggingFetch(indent: string): typeof fetch {
-  return async (input, init) => {
-    const response = await fetch(input, init)
-    const paying = init?.headers !== undefined && PAYMENT_HEADER in (init.headers as Record<string, string>)
-    if (response.status === 402 && !paying) {
-      const body = (await response.clone().json()) as { accepts?: Array<{ maxAmountRequired: string; network: string }> }
-      const req = body.accepts?.[0]
-      const price = req ? `${Number(req.maxAmountRequired) / 1e6} USDC on ${req.network}` : 'unknown price'
-      console.log(`${indent}402  payment required: ${price}`)
-      console.log(`${indent}     signing payment, retrying with X-PAYMENT...`)
-    }
-    return response
+const loggingFetch: typeof fetch = async (input, init) => {
+  const request = new Request(input, init)
+  const isPaying = request.headers.has(PAYMENT_HEADER)
+  const response = await fetch(request)
+  if (response.status === 402 && !isPaying) {
+    logQuote(quote(response).option, `signing payment, retrying with ${PAYMENT_HEADER}...`)
   }
+  return response
 }
 
 /**
- * The synthetic client: what x402-fetch does, minus the signature. Same
+ * The synthetic client: what @x402/fetch does, minus the signature. Same
  * header name, same base64 JSON, same `payload.authorization.from`.
  */
-async function syntheticFetchWithPayment(url: string, from: Address, indent: string): Promise<Response> {
+async function syntheticFetchWithPayment(url: string, from: Address): Promise<Response> {
   const first = await fetch(url)
   if (first.status !== 402) return first
-  const { accepts } = (await first.json()) as {
-    accepts: Array<{ scheme: string; network: string; maxAmountRequired: string; payTo: string; maxTimeoutSeconds: number }>
-  }
-  const req = accepts.find((a) => a.scheme === 'exact')
-  if (req === undefined) throw new Error('no exact-scheme payment requirement offered')
-  console.log(`${indent}402  payment required: ${Number(req.maxAmountRequired) / 1e6} USDC on ${req.network}`)
-  console.log(`${indent}     building synthetic X-PAYMENT (address only, no key), retrying...`)
+  const { required, option } = quote(first)
+  logQuote(option, `building synthetic ${PAYMENT_HEADER} (address only, no key), retrying...`)
 
   const now = Math.floor(Date.now() / 1000)
-  const payload = {
-    x402Version: 1,
-    scheme: 'exact',
-    network: req.network,
-    payload: {
-      signature: PLACEHOLDER_SIGNATURE,
-      authorization: {
-        from,
-        to: req.payTo,
-        value: req.maxAmountRequired,
-        validAfter: String(now - 600),
-        validBefore: String(now + req.maxTimeoutSeconds),
-        nonce: `0x${randomBytes(32).toString('hex')}`,
-      },
+  const payload: ExactPayload = {
+    signature: PLACEHOLDER_SIGNATURE,
+    authorization: {
+      from,
+      to: option.payTo as Address,
+      value: option.amount,
+      validAfter: String(now - 600),
+      validBefore: String(now + option.maxTimeoutSeconds),
+      nonce: `0x${randomBytes(32).toString('hex')}`,
     },
   }
-  const header = Buffer.from(JSON.stringify(payload)).toString('base64')
+  const header = encodePaymentSignatureHeader({
+    x402Version: 2,
+    resource: required.resource,
+    accepted: option,
+    payload,
+  })
   return fetch(url, { headers: { [PAYMENT_HEADER]: header } })
 }
 
+function payAs(key: Hex): typeof fetch {
+  const client = new x402Client().register(NETWORK, new ExactEvmScheme(privateKeyToAccount(key)))
+  return wrapFetchWithPayment(loggingFetch, client)
+}
+
 async function run(agent: Agent, url: string): Promise<Outcome> {
-  const indent = '    '
-  let response: Response
-  if (agent.key !== undefined) {
-    const signer = await createSigner(NETWORK, agent.key)
-    const fetchWithPayment = wrapFetchWithPayment(loggingFetch(indent), signer)
-    response = await fetchWithPayment(url)
-  } else {
-    response = await syntheticFetchWithPayment(url, agent.address, indent)
-  }
+  const response =
+    agent.key !== undefined ? await payAs(agent.key)(url) : await syntheticFetchWithPayment(url, agent.address)
 
   const text = await response.text()
   let body: unknown = text
@@ -171,14 +182,14 @@ async function run(agent: Agent, url: string): Promise<Outcome> {
   }
   const record = body !== null && typeof body === 'object' ? (body as Record<string, unknown>) : {}
 
-  const settleHeader = response.headers.get('X-PAYMENT-RESPONSE')
+  const settleHeader = response.headers.get('PAYMENT-RESPONSE')
   let settlement: string | null = null
   if (settleHeader !== null) {
-    const settled = decodeXPaymentResponse(settleHeader) as { success: boolean; transaction?: string; simulated?: boolean }
-    settlement = settled.simulated
+    const settled = decodePaymentResponseHeader(settleHeader)
+    settlement = settled.extra?.simulated
       ? 'SIMULATED (no funds moved)'
       : settled.success
-        ? `tx ${settled.transaction ?? '?'}`
+        ? `tx ${settled.transaction}`
         : 'settlement failed'
   }
 
@@ -222,7 +233,7 @@ async function main(): Promise<void> {
   const list = agents()
   let allOk = true
   for (const agent of list) {
-    const how = agent.key !== undefined ? 'x402-fetch client' : 'synthetic header, no key'
+    const how = agent.key !== undefined ? '@x402/fetch client' : 'synthetic header, no key'
     const origin = agent.name === 'fresh'
       ? OFFLINE ? 'fixture: generated on D2, zero history' : 'generated now, zero history'
       : 'calibration set, exchange-funded'

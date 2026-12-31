@@ -135,33 +135,44 @@ Returns a signed attestation:
 
 ## The gate
 
-`kyaGate` is x402 middleware. It reads the payer address from the payment
+`kyaGate` is x402 v2 middleware. It reads the payer address from the payment
 header and blocks `suspicious` agents with 403 **before settlement**: the
 rejected agent pays nothing, the seller risks nothing. `unknown` passes with
 an `X-KYA-Verdict` header; blocking it is the seller's choice.
 
 ```ts
-import { paymentMiddleware } from 'x402-express'
+import { HTTPFacilitatorClient, x402ResourceServer } from '@x402/core/server'
+import { ExactEvmScheme } from '@x402/evm/exact/server'
+import { paymentMiddleware } from '@x402/express'
 import { kyaGate } from './src/gate.js'
 
-app.use(paymentMiddleware(payTo, { 'GET /chem': { price: '$0.001', network: 'base-sepolia' } }))
+const network = 'eip155:84532' // Base Sepolia
+const facilitator = new HTTPFacilitatorClient({ url: 'https://x402.org/facilitator' })
+const server = new x402ResourceServer(facilitator).register(network, new ExactEvmScheme())
+
+app.use(paymentMiddleware({ 'GET /chem': { accepts: { scheme: 'exact', price: '$0.001', network, payTo } } }, server))
 app.get('/chem', kyaGate(), handler)   // verified by x402, then judged by KYA, then served
 ```
 
 The gate sits **between verifying the payment and settling it**, and each side
 of that position answers a different question:
 
-- **Who can be charged?** x402-express settles only after a response below 400,
-  so a `403` from the gate is never settled.
+- **Who can be charged?** `@x402/express` settles only after a response below
+  400, so a `403` from the gate is never settled. That is the default
+  `authorization` flow; a route set to `upfront` or `escrow` settles before any
+  handler runs, and no gate can undo that.
 - **Who can make the seller spend?** One verdict costs six metered Blockscout
-  calls. The gate reads `payload.authorization.from` and does not check the
-  signature over it, so it has to run after the middleware that does. Mount it
+  calls. The gate reads the payer from the `PAYMENT-SIGNATURE` header and does
+  not check the signature over it, so it has to run after the middleware that does. Mount it
   first, or with a bare `app.use()`, and a forged header drains the seller's
   quota without paying for anything.
 
 The first version of this repository had that order wrong, and the hackathon
 jury found it. `test/gate-order.test.ts` now counts the calls a payment nobody
 signed can cause, and requires zero.
+
+x402 v1 clients, which send `X-PAYMENT`, are not supported: the gate reads only
+the header the v2 middleware verified.
 
 ![Terminal run of the demo: the established wallet is served 200, the fresh wallet is refused 403 before settlement](docs/x402-flow.png)
 
@@ -206,7 +217,7 @@ That is everything offline mode needs. No Blockscout key, no network:
     npx tsx src/cli.ts --offline 0xeA258496a9311Ffe29CDf920Ca0E8BB4B41c9F04   # replays a committed fixture
     npx tsx src/server.ts --offline                      # GET /verify + the demo UI at /
     open http://localhost:3000/?offline=1                # two agents side by side
-    npm test                                             # 9 tests: no key, no outside network, committed fixtures
+    npm test                                             # 10 tests: no key, no outside network, committed fixtures
 
 Reading Base mainnet live needs `BLOCKSCOUT_API_KEY` in `.env` as well:
 
@@ -230,12 +241,12 @@ runs on Base Sepolia with the same address:
     npx tsx demo/paid-endpoint.ts                        # seller: paid endpoint behind the gate
     npx tsx demo/agents.ts                               # buyers: established wallet 200, fresh wallet 403
 
-By default settlement is **simulated**: x402-express runs for real but is
+By default settlement is **simulated**: `@x402/express` runs for real but is
 pointed at a stub facilitator inside the endpoint process, so no testnet funds
 are needed. The stub does check signatures. The fresh agent is a real
-`x402-fetch` client (a zero-balance wallet can still sign); the established
-agent sends a synthetic `X-PAYMENT` header because its key is not ours, and the
-stub accepts that placeholder for the two published demo addresses only. Add `--real` to both commands to settle
+`@x402/fetch` client (a zero-balance wallet can still sign); the established
+agent sends a synthetic `PAYMENT-SIGNATURE` header because its key is not ours,
+and the stub accepts that placeholder for the two published demo addresses only. Add `--real` to both commands to settle
 through `x402.org/facilitator`; then set `DEMO_ESTABLISHED_PRIVATE_KEY` to a
 wallet with history holding Sepolia USDC, and `DEMO_PAY_TO` to your address.
 
@@ -307,12 +318,12 @@ Degrading is right for `/verify`, which is a read and settles nothing, and wrong
 for the gate. The retry budget is sized for a live demo; a longer outage is what
 `--offline` is for.
 
-`npm test` covers nine things (canonical serialization and signature recovery,
+`npm test` covers ten things (canonical serialization and signature recovery,
 the four fixture verdicts, the cutoffs at exactly 84/85/192/193, the payment-header
-parser against nineteen degenerate inputs, a gate `403` stopping the handler
+parser against twenty degenerate inputs, a gate `403` stopping the handler
 behind it, a payment nobody signed reaching Blockscout zero times, a signed one
 from an empty wallet being refused and never settled, a trusted one being
-settled exactly once, and a fourth `/verify` from one IP inside a minute
+settled exactly once, a decoy v1 header being ignored, and a fourth `/verify` from one IP inside a minute
 getting `429` instead of a fixture), and deliberate mutations to `config.ts`, `verdict.ts`,
 `attest.ts` and `gate.ts` are each caught by the expected test, with two parameters
 (`WEIGHTS.funding` and `THRESHOLDS.ageDays.zero`) invisible to the current fixture

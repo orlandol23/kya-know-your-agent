@@ -121,7 +121,7 @@ payment middleware and whatever facilitator the seller already runs, and acts
 before they settle:
 
 ```ts
-app.use(paymentMiddleware(payTo, { … }))    // the seller's existing x402 stack, untouched
+app.use(paymentMiddleware(routes, server))  // the seller's existing x402 stack, untouched
 app.get('/chem', kyaGate(), handler)        // KYA: who signed that payment, and what have they done
 ```
 
