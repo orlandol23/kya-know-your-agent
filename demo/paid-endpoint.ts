@@ -35,6 +35,8 @@
  * is fine for simulated mode and wrong for real mode).
  */
 
+import { fileURLToPath } from 'node:url'
+
 import express, { type Request, type Response } from 'express'
 import type { Address } from 'viem'
 import { paymentMiddleware, type Network } from 'x402-express'
@@ -42,14 +44,11 @@ import { paymentMiddleware, type Network } from 'x402-express'
 import { attesterAccount } from '../src/attest.js'
 import { chainId } from '../src/blockscout.js'
 import { ConfigError, loadDotEnv } from '../src/config.js'
-import { kyaGate, type GateResult } from '../src/gate.js'
+import { kyaGate, type GateOptions, type GateResult } from '../src/gate.js'
 import { isOffline, listFixtures, setOffline } from '../src/history.js'
 import { requireVerifyConfig } from '../src/verify.js'
+import { stubFacilitator } from './facilitator.js'
 
-loadDotEnv()
-if (process.argv.includes('--offline')) setOffline(true)
-
-const REAL = process.argv.includes('--real')
 const DEFAULT_PORT = 4021
 const NETWORK: Network = 'base-sepolia'
 const PRICE = '$0.001'
@@ -65,57 +64,31 @@ function payTo(): Address {
   return value ? (value as Address) : attesterAccount().address
 }
 
-/**
- * The stub facilitator: the two calls x402-express makes, answered locally.
- * It moves no funds and checks no signature; the gate in front of it is the
- * only thing being demonstrated, and it runs the same either way.
- */
-function stubFacilitator(app: express.Express, mountPath: string): void {
-  app.use(mountPath, express.json())
-  app.post(`${mountPath}/verify`, (req: Request, res: Response) => {
-    const payer = req.body?.paymentPayload?.payload?.authorization?.from
-    res.json({ isValid: true, payer })
-  })
-  app.post(`${mountPath}/settle`, (req: Request, res: Response) => {
-    const payer = req.body?.paymentPayload?.payload?.authorization?.from
-    const network = req.body?.paymentPayload?.network
-    console.log(`[x402] ${String(payer).slice(0, 6)}…${String(payer).slice(-4)}  settled (SIMULATED, no funds moved)`)
-    res.json({ success: true, simulated: true, transaction: '', network, payer })
-  })
-}
-
 function answer(): string {
   // A stand-in for the model. The point of the demo is who gets to ask, so the
   // placeholder deliberately says nothing about what was asked.
   return '[chem-model] query answered -> this is a demo answer; the real model would reply here.'
 }
 
-function main(): void {
-  try {
-    requireVerifyConfig()
-  } catch (error) {
-    console.error(error instanceof ConfigError ? error.message : String(error))
-    process.exitCode = 1
-    return
-  }
+export type PaidEndpointOptions = {
+  payTo: Address
+  facilitatorUrl: `${string}://${string}`
+  gate?: GateOptions
+}
 
-  const listenPort = port()
-  const receiver = payTo()
-  const facilitatorUrl = REAL ? REAL_FACILITATOR : `http://localhost:${listenPort}/facilitator`
-
+/** The seller's app, without listening, so a test drives the same wiring the demo runs. */
+export function buildPaidEndpoint(options: PaidEndpointOptions): express.Express {
   const app = express()
   app.disable('x-powered-by')
 
-  if (!REAL) stubFacilitator(app, '/facilitator')
-
   // 1. Who is paying, and what have they done. 403 here costs the agent nothing.
-  app.use(kyaGate())
+  app.use(kyaGate(options.gate))
 
   // 2. x402: 402 with requirements when there is no payment; verify, then
   //    settle once the handler has answered 2xx.
   app.use(
     paymentMiddleware(
-      receiver,
+      options.payTo,
       {
         'GET /chem': {
           price: PRICE,
@@ -126,7 +99,7 @@ function main(): void {
           },
         },
       },
-      { url: facilitatorUrl as `${string}://${string}` },
+      { url: options.facilitatorUrl },
     ),
   )
 
@@ -142,15 +115,44 @@ function main(): void {
     })
   })
 
+  return app
+}
+
+function main(): void {
+  loadDotEnv()
+  if (process.argv.includes('--offline')) setOffline(true)
+  const isReal = process.argv.includes('--real')
+
+  try {
+    requireVerifyConfig()
+  } catch (error) {
+    console.error(error instanceof ConfigError ? error.message : String(error))
+    process.exitCode = 1
+    return
+  }
+
+  const listenPort = port()
+  const receiver = payTo()
+  const app = express()
+  if (!isReal) app.use('/facilitator', stubFacilitator())
+  app.use(
+    buildPaidEndpoint({
+      payTo: receiver,
+      facilitatorUrl: isReal ? REAL_FACILITATOR : `http://localhost:${listenPort}/facilitator`,
+    }),
+  )
+
   app.listen(listenPort, () => {
     console.log(`KYA demo · paid endpoint  GET http://localhost:${listenPort}/chem?q=...`)
     console.log(`  price        ${PRICE} USDC on ${NETWORK}   pay to ${receiver}`)
-    console.log(`  settlement   ${REAL ? `REAL via ${REAL_FACILITATOR}` : 'SIMULATED (stub facilitator, no funds move; run with --real for x402.org)'}`)
-    console.log(`  reputation   Base mainnet, chain ${chainId()}, via KYA gate before payment` + (isOffline() ? `   OFFLINE: replaying ${listFixtures().length} fixture(s), no network` : ''))
+    console.log(`  settlement   ${isReal ? `REAL via ${REAL_FACILITATOR}` : 'SIMULATED (stub facilitator, no funds move; run with --real for x402.org)'}`)
+    console.log(`  reputation   Base mainnet, chain ${chainId()}, via KYA gate before settlement` + (isOffline() ? `   OFFLINE: replaying ${listFixtures().length} fixture(s), no network` : ''))
     console.log('')
     console.log('  waiting for agents...')
     console.log('')
   })
 }
 
-main()
+// Only listen when run directly, not when a test imports buildPaidEndpoint().
+const isEntryPoint = process.argv[1] === fileURLToPath(import.meta.url)
+if (isEntryPoint) main()

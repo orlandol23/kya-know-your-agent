@@ -26,9 +26,14 @@ import { join } from 'node:path'
 import { BlockscoutError, apiUrl, chainId, fetchAddressHistory, type AddressHistory } from './blockscout.js'
 
 export const FIXTURES_DIR = 'data/fixtures'
-export const CACHE_DIR = 'data/cache'
+const DEFAULT_CACHE_DIR = 'data/cache'
 /** PLAN.md section 7, decision 3: ten minutes, and nothing else is stored. */
 export const CACHE_TTL_MS = 10 * 60_000
+
+/** Where cache entries live. Configurable so a test never writes into the checkout. */
+export function cacheDir(): string {
+  return process.env.KYA_CACHE_DIR?.trim() || DEFAULT_CACHE_DIR
+}
 
 export type HistorySource = 'live' | 'cache' | 'fixture'
 
@@ -64,7 +69,7 @@ export class NoFixtureError extends BlockscoutError {
 
   constructor(address: string, available: string[]) {
     super(
-      `offline mode: no fixture for ${address} in ${FIXTURES_DIR}/ (or ${CACHE_DIR}/). ` +
+      `offline mode: no fixture for ${address} in ${FIXTURES_DIR}/ (or ${cacheDir()}/). ` +
         (available.length > 0
           ? `Available: ${available.join(', ')}. `
           : 'No fixtures found. ') +
@@ -147,7 +152,7 @@ export async function loadHistory(
     if (fixture !== null) {
       return { history: fixture.history, source: 'fixture', capturedAt: fixture.captured_at, path: fixturePath }
     }
-    const cachePath = filePath(CACHE_DIR, address)
+    const cachePath = filePath(cacheDir(), address)
     const cached = readHistoryFile(cachePath)
     if (cached !== null) {
       return { history: cached.history, source: 'cache', capturedAt: cached.captured_at, path: cachePath }
@@ -155,7 +160,7 @@ export async function loadHistory(
     throw new NoFixtureError(address, listFixtures())
   }
 
-  const cachePath = filePath(CACHE_DIR, address)
+  const cachePath = filePath(cacheDir(), address)
   const cached = readHistoryFile(cachePath)
   if (cached !== null && Date.now() - Date.parse(cached.captured_at) < CACHE_TTL_MS) {
     return { history: cached.history, source: 'cache', capturedAt: cached.captured_at, path: cachePath }
@@ -164,7 +169,7 @@ export async function loadHistory(
   const history = await fetchAddressHistory(address)
   let path: string | null = null
   try {
-    path = writeHistoryFile(CACHE_DIR, history)
+    path = writeHistoryFile(cacheDir(), history)
   } catch {
     // A read-only checkout must not break a verify. The cache is a convenience.
   }

@@ -43,20 +43,13 @@ import { createSigner, decodeXPaymentResponse, wrapFetchWithPayment } from 'x402
 
 import { loadDotEnv } from '../src/config.js'
 import { PAYMENT_HEADER, VERDICT_HEADER } from '../src/gate.js'
+import { ESTABLISHED_ADDRESS, FRESH_FIXTURE_ADDRESS, PLACEHOLDER_SIGNATURE } from './facilitator.js'
 
 loadDotEnv()
 
 const REAL = process.argv.includes('--real')
 const OFFLINE = process.argv.includes('--offline')
 const NETWORK = 'base-sepolia'
-
-/**
- * From the calibration set: funded by Binance 76, sustained use since 2024.
- * Same funder as the fresh demo address, which is the point of the pairing.
- */
-const ESTABLISHED_ADDRESS: Address = '0xeA258496a9311Ffe29CDf920Ca0E8BB4B41c9F04'
-/** From the calibration set: generated locally, key discarded, zero history. Has a fixture. */
-const FRESH_FIXTURE_ADDRESS: Address = '0xeB94Dd34439e017EBa695678265e44Ea12E16B97'
 
 type Agent = {
   name: string
@@ -143,7 +136,7 @@ async function syntheticFetchWithPayment(url: string, from: Address, indent: str
     scheme: 'exact',
     network: req.network,
     payload: {
-      signature: `0x${'00'.repeat(65)}`,
+      signature: PLACEHOLDER_SIGNATURE,
       authorization: {
         from,
         to: req.payTo,
