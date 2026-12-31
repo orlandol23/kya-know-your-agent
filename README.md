@@ -21,25 +21,28 @@ record.
 
 KYA answers the missing question: **who is this agent, and what has it done?**
 
-## Live
+## Hosted demo: offline
 
-    https://kya-know-your-agent-production.up.railway.app
+The hosted demo is offline since December 2026. The same server and UI run on
+your machine, and offline mode needs no Blockscout key and no network: see
+[Try it](#try-it).
 
 ```bash
-curl "https://kya-know-your-agent-production.up.railway.app/verify?address=0xeA258496a9311Ffe29CDf920Ca0E8BB4B41c9F04"
+npx tsx src/server.ts --offline
+curl "localhost:3000/verify?address=0xeA258496a9311Ffe29CDf920Ca0E8BB4B41c9F04"
 ```
 
-**Production attester: `0xb6dFf3cf677d1567290be23C283171Accf89dEB7`.** Pin that
-address to check signatures. It is published here, out of band, on purpose:
+**Attester of the hosted deployment: `0xb6dFf3cf677d1567290be23C283171Accf89dEB7`.**
+Pin that address to check signatures it issued. It is published here, out of band, on purpose:
 "verifiable without trusting this API" only means something if the API does not
 get to tell you whose signature to trust. It is **not** the attester in the
 examples below, which is a local development key.
 
-Hosted: `GET /verify` and the split-screen UI at `/`. Not hosted: the x402 gate
-demo under `demo/`, which is a seller process plus a payment facilitator and
-runs locally (see [Try it](#try-it)).
+It served `GET /verify` and the split-screen UI at `/`. The x402 gate demo under
+`demo/` was never hosted: it is a seller process plus a payment facilitator and
+runs locally.
 
-Limits: 500 live verifications a day. Past that the service keeps answering, but
+Default limits: 500 live verifications a day. Past that the service keeps answering, but
 replays a committed dated capture instead of reading Blockscout and says so in
 the headers (`X-KYA-Source: fixture`, `X-KYA-Degraded: budget`). Every response
 carries `X-KYA-Source: live | cache | fixture`, so a caller can always tell
@@ -267,8 +270,8 @@ second, process-wide, and treats 429 as "wait what `Retry-After` says", so two
 panels verifying at once queue for ~3 s instead of tripping the limit.
 
 **Failure modes checked.** Three of them answer differently depending on whether
-the address has a committed fixture, which is the thing worth trying against the
-live URL:
+the address has a committed fixture, which is the thing worth trying against a
+running server:
 
 | What goes wrong | One of the four fixture addresses | Any other address |
 |---|---|---|
