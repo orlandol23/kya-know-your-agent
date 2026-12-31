@@ -45,10 +45,11 @@ reads, `express` for the server, Blockscout as the data source, x402 v2
 ## Commands
 
 ```bash
-npm test                    # tsx --test, 14 tests: no key, no outside network
+npm test                    # tsx --test, 15 tests: no key, no outside network
 npm run typecheck           # tsc --noEmit
 npm run start:offline       # GET /verify plus the demo UI at :3000
 npm run demo:agents:offline # two agents side by side
+npm run build:static        # dist/: the UI with recorded answers, no server
 ```
 
 Every attestation is signed, offline ones included, so a throwaway attester key

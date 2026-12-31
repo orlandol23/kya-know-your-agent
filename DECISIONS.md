@@ -433,6 +433,19 @@ De quebra: o snippet Python ganhou `ensure_ascii=False`, sem o qual a verificaç
 quebrava no primeiro nome com acento, e o `kyaGate()` agora recusa montar sem a
 chave do attester, em vez de descobrir no primeiro pagador.
 
+## D23: a static demo instead of a server, 31/12/2026 (demo estática no lugar do servidor)
+O deploy no Railway caiu em dezembro de 2026 e deixou um link quebrado. Um
+servidor público para um projeto encerrado é custo e risco sem retorno: tem chave
+do Blockscout, cota para queimar e alguém precisa olhar.
+
+A demo agora é uma página e quatro respostas gravadas. **Gravadas, não
+escritas:** o build sobe o servidor de verdade em modo offline e salva o que ele
+responde, então a página não consegue mostrar algo que o código não diria. A
+chave que assina nasce no build e não é gravada em lugar nenhum.
+
+O custo é explícito na tela: as respostas são de capturas de agosto de 2026, os
+atestados aparecem como expirados, e outro endereço só rodando local.
+
 ## OFAC list: automated refresh, local lookup (Lista OFAC: refresh automatizado, consulta local)
 **Registrado como plano, ainda não construído.**
 

@@ -29,3 +29,27 @@ jobs:
 
       - name: Test (offline, throwaway attester key)
         run: ATTESTER_PRIVATE_KEY=$(node -e "import('viem/accounts').then(a => console.log(a.generatePrivateKey()))") npm test
+
+      - name: Build the static demo
+        run: npm run build:static
+
+      # The runner's own Chrome opens the page as a visitor would. The build can
+      # be green with a blank screen, so this looks for the two verdicts.
+      - name: Open the static demo in a browser
+        run: |
+          python3 -m http.server -d dist 8080 &
+          curl --silent --output /dev/null --retry 10 --retry-connrefused --retry-delay 1 http://localhost:8080
+          chrome() { google-chrome --headless=new --disable-gpu --virtual-time-budget=5000 "$@"; }
+          chrome --dump-dom http://localhost:8080 > page.html
+          grep --quiet 'TRUSTED</span>' page.html
+          grep --quiet 'SUSPICIOUS</span>' page.html
+          chrome --window-size=1440,2200 --screenshot=demo-desktop.png http://localhost:8080
+          chrome --window-size=500,3600 --screenshot=demo-mobile.png http://localhost:8080
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: static-demo
+          path: |
+            dist/
+            demo-desktop.png
+            demo-mobile.png
