@@ -21,28 +21,38 @@ record.
 
 KYA answers the missing question: **who is this agent, and what has it done?**
 
-## Hosted demo: offline
-
-The hosted demo is offline since December 2026. The same server and UI run on
-your machine, and offline mode needs no Blockscout key and no network: see
-[Try it](#try-it).
+## The demo, without a server
 
 ```bash
-npx tsx src/server.ts --offline
-curl "localhost:3000/verify?address=0xeA258496a9311Ffe29CDf920Ca0E8BB4B41c9F04"
+npm ci
+npm run build:static                      # writes dist/: one page and four recorded answers
+python3 -m http.server -d dist 8080       # then open http://localhost:8080
 ```
 
-**Attester of the hosted deployment: `0xb6dFf3cf677d1567290be23C283171Accf89dEB7`.**
-Pin that address to check signatures it issued. It is published here, out of band, on purpose:
-"verifiable without trusting this API" only means something if the API does not
-get to tell you whose signature to trust. It is **not** the attester in the
-examples below, which is a local development key.
+The page shows the server's own answers for the four committed captures. No key,
+no quota, nothing to keep running. The build runs the real server offline for a
+moment and saves what it says, so the page cannot drift from the code. CI opens
+it in a browser on every change, and `.github/workflows/pages.yml` publishes it
+to GitHub Pages when started by hand.
+
+To check any other address, run the server itself: see [Try it](#try-it).
+
+### The deployment that used to exist
+
+A public deployment on Railway ran from August 2026 and is offline since December
+2026. Its attester was `0xb6dFf3cf677d1567290be23C283171Accf89dEB7`: pin that
+address to check signatures it issued. It is published here, out of band, on
+purpose: "verifiable without trusting this API" only means something if the API
+does not get to tell you whose signature to trust. It is **not** the attester in
+the examples below, which is a local development key, nor the one in the static
+demo, whose key is generated for the build and thrown away.
 
 It served `GET /verify` and the split-screen UI at `/`. The x402 gate demo under
 `demo/` was never hosted: it is a seller process plus a payment facilitator and
 runs locally.
 
-Default limits: 500 live verifications a day. Past that the service keeps answering, but
+A server put up again keeps the same default limits: 500 live verifications a
+day. Past that the service keeps answering, but
 replays a committed dated capture instead of reading Blockscout and says so in
 the headers (`X-KYA-Source: fixture`, `X-KYA-Degraded: budget`). Every response
 carries `X-KYA-Source: live | cache | fixture`, so a caller can always tell
@@ -234,7 +244,7 @@ That is everything offline mode needs. No Blockscout key, no network:
     npx tsx src/cli.ts --offline 0xeA258496a9311Ffe29CDf920Ca0E8BB4B41c9F04   # replays a committed fixture
     npx tsx src/server.ts --offline                      # GET /verify + the demo UI at /
     open http://localhost:3000/?offline=1                # two agents side by side
-    npm test                                             # 14 tests: no key, no outside network, committed fixtures
+    npm test                                             # 15 tests: no key, no outside network, committed fixtures
 
 Reading Base mainnet live needs `BLOCKSCOUT_API_KEY` in `.env` as well:
 
@@ -335,14 +345,15 @@ Degrading is right for `/verify`, which is a read and settles nothing, and wrong
 for the gate. The retry budget is sized for a live demo; a longer outage is what
 `--offline` is for.
 
-`npm test` covers fourteen things (canonical serialization and signature recovery,
+`npm test` covers fifteen things (canonical serialization and signature recovery,
 the four fixture verdicts, the cutoffs at exactly 84/85/192/193, the payment-header
 parser against twenty degenerate inputs, a gate `403` stopping the handler
 behind it, a payment nobody signed reaching Blockscout zero times, a signed one
 from an empty wallet being refused and never settled, a trusted one being
 settled exactly once, a decoy v1 header being ignored, the attestation's expiry,
 its expiry and source being bound by the signature, the Python snippet above
-rebuilding the signed bytes, the gate refusing to mount without a key, and a fourth `/verify` from one IP inside a minute
+rebuilding the signed bytes, the gate refusing to mount without a key, the static demo
+shipping four verifiable answers and no key, and a fourth `/verify` from one IP inside a minute
 getting `429` instead of a fixture), and deliberate mutations to `config.ts`, `verdict.ts`,
 `attest.ts` and `gate.ts` are each caught by the expected test, with two parameters
 (`WEIGHTS.funding` and `THRESHOLDS.ageDays.zero`) invisible to the current fixture

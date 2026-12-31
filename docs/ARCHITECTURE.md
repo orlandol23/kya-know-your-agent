@@ -74,13 +74,15 @@ The whole design is step 5 landing between step 4 and step 8.
 
 ### Where each piece runs
 
-Six files. Four of them are processes you start; the other two are a static
-file and a middleware that runs inside somebody else's process:
+Seven files. Four of them are processes you start; the other three are a static
+file, the script that records answers for it, and a middleware that runs inside
+somebody else's process:
 
 | Piece | File | What it is | Port | Hosted? |
 |---|---|---|---|---|
 | Verification API | `src/server.ts` | `GET /verify`, plus it serves the UI | `PORT`, 3000 locally; Railway injects its own | Was hosted on Railway, offline since December 2026 |
 | Demo UI | `ui/index.html` | one static file, no build, no dependency; served at `/` by `src/server.ts` | same process | Was hosted on Railway, offline since December 2026 |
+| Static demo | `scripts/build-static.ts` | the same UI reading answers recorded from `src/server.ts` at build time | none, any static host | publishable to GitHub Pages by hand |
 | The gate | `src/gate.ts` | **not a process**: Express middleware a seller mounts inside their own app | none of its own | ships as code, runs wherever the seller runs |
 | Demo seller | `demo/paid-endpoint.ts` | the paid endpoint: `paymentMiddleware()` → `kyaGate()` → `GET /chem`, plus a stub facilitator in the same process | `DEMO_PORT`, 4021 | **local only** |
 | Demo buyers | `demo/agents.ts` | two x402 clients (established and fresh) against that endpoint | client, no port | **local only** |
