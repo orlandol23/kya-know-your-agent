@@ -123,6 +123,7 @@ function print({ signals, funding, breakdown, verdict, attestation, source, capt
   console.log('  attestation')
   console.log(line('    attester', attestation.attester))
   console.log(line('    issued', attestation.issued_at))
+  console.log(line('    expires', attestation.expires_at))
   console.log(line('    signature', attestation.signature))
   console.log('')
   console.log(

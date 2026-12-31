@@ -88,9 +88,11 @@ Returns a signed attestation:
                  "blockscout_url": "https://base.blockscout.com/address/0xeA25...9F04",
                  "window": { "size": 150, "max": 150, "capped": true },
                  "fetched_at": "2026-08-21T12:23:39.247Z" },
-  "attester":  "0xCEFEDCf160e8065ce82B949A0dFc777BD2E2Cd8C",
-  "issued_at": "2026-08-21T12:23:45.118Z",
-  "signature": "0x80b15b6b...b1d82c1c"   // EIP-191 over everything above
+  "source":     "live",                // live | cache | fixture
+  "attester":   "0xCEFEDCf160e8065ce82B949A0dFc777BD2E2Cd8C",
+  "issued_at":  "2026-08-21T12:23:45.118Z",
+  "expires_at": "2026-08-21T12:33:45.118Z",
+  "signature":  "0x80b15b6b...b1d82c1c"  // EIP-191 over everything above
 }
 ```
 
@@ -109,20 +111,23 @@ Returns a signed attestation:
   four signals (diversity, cadence) did not separate the set and carry weight
   zero; they are still reported as evidence.
 - **Verifiable without trusting this API.** `evidence` links to the raw history
-  on Blockscout. `signature` is EIP-191; any service checks it in 3 lines:
+  on Blockscout. `signature` is EIP-191; any service checks it with viem alone:
 
   ```ts
-  import { recoverMessageAddress } from 'viem'
+  import { isAddressEqual, recoverMessageAddress } from 'viem'
 
   const { signature, ...body } = await (await fetch(`${KYA}/verify?address=${agent}`)).json()
   const signer = await recoverMessageAddress({ message: JSON.stringify(body), signature })
   if (signer !== KYA_ATTESTER) throw new Error('not signed by KYA')   // pin the attester you trust
+  if (!isAddressEqual(body.address, agent)) throw new Error('about somebody else')
+  if (Date.parse(body.expires_at) <= Date.now()) throw new Error('expired, ask again')
   ```
 
   The signed message is the attestation without `signature`, as canonical JSON
   (RFC 8785: keys sorted recursively, no whitespace). The API serves it already
   in that order, which is why `JSON.stringify` of the parsed body is enough in
-  JavaScript. In Python it is `json.dumps(body, sort_keys=True, separators=(',', ':'))`;
+  JavaScript. In Python it is
+  `json.dumps(body, sort_keys=True, separators=(',', ':'), ensure_ascii=False)`;
   the two produce identical bytes. The attester address is printed when the
   server starts and echoed in `attester` for discovery, but a consumer decides
   which attester to trust, not the payload. A hosted deployment signs with its
@@ -130,8 +135,20 @@ Returns a signed attestation:
   a live response carries: pin the address the running server prints, not the
   one printed here.
 
-  Attestations are point-in-time. `issued_at` says when; consumers decide their
-  own freshness policy.
+### What an attestation does not prove
+
+- **That it is still true.** It expires ten minutes after `issued_at`, the same
+  time this service trusts its own reading of the chain. Past `expires_at`, ask
+  again.
+- **That the data is that recent.** `evidence.fetched_at` says when the chain was
+  read, and `source` says how. A `fixture` is a committed capture from August
+  2026, signed today. Require `live` if that matters to you.
+- **That it is about your payer.** A valid attestation for another wallet is still
+  valid. Compare `address` with the wallet you are dealing with.
+- **Anything about intent.** The score measures history.
+
+`source` and `expires_at` are inside the signed body, so forwarding the
+attestation cannot strip them.
 
 ## The gate
 
@@ -217,7 +234,7 @@ That is everything offline mode needs. No Blockscout key, no network:
     npx tsx src/cli.ts --offline 0xeA258496a9311Ffe29CDf920Ca0E8BB4B41c9F04   # replays a committed fixture
     npx tsx src/server.ts --offline                      # GET /verify + the demo UI at /
     open http://localhost:3000/?offline=1                # two agents side by side
-    npm test                                             # 10 tests: no key, no outside network, committed fixtures
+    npm test                                             # 14 tests: no key, no outside network, committed fixtures
 
 Reading Base mainnet live needs `BLOCKSCOUT_API_KEY` in `.env` as well:
 
@@ -318,12 +335,14 @@ Degrading is right for `/verify`, which is a read and settles nothing, and wrong
 for the gate. The retry budget is sized for a live demo; a longer outage is what
 `--offline` is for.
 
-`npm test` covers ten things (canonical serialization and signature recovery,
+`npm test` covers fourteen things (canonical serialization and signature recovery,
 the four fixture verdicts, the cutoffs at exactly 84/85/192/193, the payment-header
 parser against twenty degenerate inputs, a gate `403` stopping the handler
 behind it, a payment nobody signed reaching Blockscout zero times, a signed one
 from an empty wallet being refused and never settled, a trusted one being
-settled exactly once, a decoy v1 header being ignored, and a fourth `/verify` from one IP inside a minute
+settled exactly once, a decoy v1 header being ignored, the attestation's expiry,
+its expiry and source being bound by the signature, the Python snippet above
+rebuilding the signed bytes, the gate refusing to mount without a key, and a fourth `/verify` from one IP inside a minute
 getting `429` instead of a fixture), and deliberate mutations to `config.ts`, `verdict.ts`,
 `attest.ts` and `gate.ts` are each caught by the expected test, with two parameters
 (`WEIGHTS.funding` and `THRESHOLDS.ageDays.zero`) invisible to the current fixture

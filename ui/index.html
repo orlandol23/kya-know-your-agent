@@ -420,6 +420,7 @@
         el('span', { class: 'k', text: 'Attester' }), el('code', { class: 'value', text: a.attester }),
         el('span', { class: 'k', text: 'Signature' }), el('code', { class: 'value', text: `${a.signature} · EIP-191` }),
         el('span', { class: 'k', text: 'Issued' }), el('span', { class: 'value', text: timestamp(a.issued_at) }),
+        el('span', { class: 'k', text: 'Expires' }), el('span', { class: 'value', text: timestamp(a.expires_at) }),
       ),
       el('div', { class: 'note', text: 'The signature is EIP-191 over the canonical attestation body. Recover the signer and compare it with the attester address you trust.' }),
     ))

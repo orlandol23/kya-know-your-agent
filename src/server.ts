@@ -13,8 +13,8 @@
  * Every response carries X-KYA-Source: live | cache | fixture.
  *
  * Stateless: every request reads Blockscout (or a fixture) and signs a fresh,
- * point-in-time attestation. Consumers decide their own freshness policy from
- * `issued_at`; `evidence.fetched_at` says when the chain was actually read.
+ * point-in-time attestation that expires ten minutes later (`expires_at`).
+ * `evidence.fetched_at` says when the chain was actually read.
  *
  * DEGRADATION. A public deployment reads a metered API, so a live read that
  * cannot be served (because Blockscout is unavailable, or because the day's

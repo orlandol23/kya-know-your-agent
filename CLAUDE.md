@@ -45,7 +45,7 @@ reads, `express` for the server, Blockscout as the data source, x402 v2
 ## Commands
 
 ```bash
-npm test                    # tsx --test, 10 tests: no key, no outside network
+npm test                    # tsx --test, 14 tests: no key, no outside network
 npm run typecheck           # tsc --noEmit
 npm run start:offline       # GET /verify plus the demo UI at :3000
 npm run demo:agents:offline # two agents side by side

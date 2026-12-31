@@ -412,6 +412,27 @@ duas autorizações (EIP-3009 e Permit2) é recusado.
 handler. Ali o 403 ainda nega o recurso, mas o dinheiro já saiu. A promessa
 "paid nothing" vale para o fluxo `authorization`, que é o padrão do `exact`.
 
+## D22: the attestation expires and carries its source, 31/12/2026 (o atestado expira e carrega a origem)
+Um atestado sem validade vale para sempre: quem seguisse o snippet do README
+aceitaria um de meses atrás. Era o único achado alto da auditoria de setembro.
+
+**`expires_at`, dez minutos depois de `issued_at`.** Igual ao TTL do cache, de
+propósito: é por quanto tempo este serviço confia na própria leitura da chain,
+então não pede a ninguém que confie por mais tempo. Número escolhido, não medido.
+
+**`source` dentro do corpo assinado**, decidido em 06/09. O rótulo vivia só no
+header `X-KYA-Source`, e quem repassa o corpo perdia o rótulo no caminho. O
+header continua, para quem só lê header.
+
+Formato novo quebra consumidor antigo? Quem verifica pelo corpo inteiro não
+muda nada, porque a assinatura cobre o que vier. Quem valida por schema fechado
+precisa aceitar dois campos. O deploy público estava fora do ar nesta data,
+então nenhum serviço no ar mudou de formato.
+
+De quebra: o snippet Python ganhou `ensure_ascii=False`, sem o qual a verificação
+quebrava no primeiro nome com acento, e o `kyaGate()` agora recusa montar sem a
+chave do attester, em vez de descobrir no primeiro pagador.
+
 ## OFAC list: automated refresh, local lookup (Lista OFAC: refresh automatizado, consulta local)
 **Registrado como plano, ainda não construído.**
 
