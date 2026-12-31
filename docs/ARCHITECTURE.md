@@ -77,8 +77,8 @@ file and a middleware that runs inside somebody else's process:
 
 | Piece | File | What it is | Port | Hosted? |
 |---|---|---|---|---|
-| Verification API | `src/server.ts` | `GET /verify`, plus it serves the UI | `PORT`, 3000 locally; Railway injects its own | **Hosted on Railway** |
-| Demo UI | `ui/index.html` | one static file, no build, no dependency; served at `/` by `src/server.ts` | same process | **Hosted on Railway** |
+| Verification API | `src/server.ts` | `GET /verify`, plus it serves the UI | `PORT`, 3000 locally; Railway injects its own | Was hosted on Railway, offline since December 2026 |
+| Demo UI | `ui/index.html` | one static file, no build, no dependency; served at `/` by `src/server.ts` | same process | Was hosted on Railway, offline since December 2026 |
 | The gate | `src/gate.ts` | **not a process**: Express middleware a seller mounts inside their own app | none of its own | ships as code, runs wherever the seller runs |
 | Demo seller | `demo/paid-endpoint.ts` | the paid endpoint: `kyaGate()` → `paymentMiddleware()` → `GET /chem`, plus a stub facilitator in the same process | `DEMO_PORT`, 4021 | **local only** |
 | Demo buyers | `demo/agents.ts` | two x402 clients (established and fresh) against that endpoint | client, no port | **local only** |
