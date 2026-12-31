@@ -114,15 +114,15 @@ Three limits on that claim, stated up front:
   This is not a defect in their product. It is a different question that their
   product is not asked to decide.
 
-### 1.3 It is not a facilitator: it is middleware in front of one
+### 1.3 It is not a facilitator: it is middleware next to one
 
-KYA is one Express middleware. It mounts **in front of** whatever payment
-middleware and whatever facilitator the seller already runs:
+KYA is one Express middleware. It mounts on the paid route, **behind** whatever
+payment middleware and whatever facilitator the seller already runs, and acts
+before they settle:
 
 ```ts
-app.use(kyaGate())                          // KYA: who is paying, and what have they done
 app.use(paymentMiddleware(payTo, { … }))    // the seller's existing x402 stack, untouched
-app.get('/chem', handler)
+app.get('/chem', kyaGate(), handler)        // KYA: who signed that payment, and what have they done
 ```
 
 The consequences are structural, not marketing:
@@ -230,7 +230,7 @@ holds the loss. Reputation for agent payments has the same shape: the party
 holding the risk is the party buying the answer.
 
 It is also why KYA is middleware rather than a facilitator. A facilitator has to
-be chosen instead of another facilitator. A gate is mounted in front of the one
+be chosen instead of another facilitator. A gate is mounted next to the one
 already chosen, which is a much smaller decision to ask a seller to make.
 
 ### 2.2 Cost: the data is nearly free, and stays nearly free at scale

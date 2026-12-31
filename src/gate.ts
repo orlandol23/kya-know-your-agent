@@ -1,20 +1,24 @@
 /**
  * kyaGate: Express middleware that decides who may pay, BEFORE anything is paid.
  *
- *   app.use(kyaGate())                       // 1. who is the payer, what is their track record
- *   app.use(paymentMiddleware(payTo, ...))   // 2. verify + settle the payment (x402-express)
- *   app.get('/resource', handler)            // 3. serve
+ *   app.use(paymentMiddleware(payTo, routes))        // 1. x402: is this payment signed
+ *   app.get('/resource', kyaGate(), handler)         // 2. who signed it, 3. serve
  *
- * The order is the whole point. x402-express only settles after the handler
- * responds with a 2xx, and it never runs at all if this middleware answers
- * first. So a 403 from the gate means the rejected agent paid nothing and the
- * seller risked nothing.
+ * It sits between verifying the payment and settling it. Two questions decide
+ * that position, and they are not the same question:
+ *
+ *   Who can be CHARGED? x402-express settles only after a response below 400,
+ *   so a 403 from here means the refused agent paid nothing.
+ *
+ *   Who can make the seller SPEND? One verdict costs six metered Blockscout
+ *   calls. Mounted ahead of the payment middleware, this reads a payer address
+ *   nobody signed for, and a forged header spends the day's quota for free. So
+ *   it runs behind it, and only on the paid route: an app.use() would also run
+ *   on routes x402 does not guard. test/gate-order.test.ts counts the calls.
  *
  * What it reads: the x402 v1 `X-PAYMENT` header, base64 JSON, payer address at
- * `payload.authorization.from`. It does not check the signature over that
- * address; the payment middleware downstream does, and a forged `from` fails
- * there and never settles. So the gate can take `from` at face value: the only
- * address that can be charged is the one that signed.
+ * `payload.authorization.from`. It does not check the signature over it. The
+ * payment middleware already has, which is why the mount order is not optional.
  *
  * Decision, from src/verify.ts, the same pipeline as GET /verify:
  *
@@ -26,12 +30,10 @@
  * for": passing it is the default because blocking it is the seller's policy,
  * not KYA's, and the header lets a handler apply that policy.
  *
- * Requests without a payment header pass through untouched: there is no payer
- * to check yet, and the payment middleware answers them with 402 + the payment
- * requirements, which is how an x402 client learns what to pay. Requests whose
- * header carries no decodable payer also pass through, and the payment
- * middleware rejects them as malformed. The gate never invents a verdict for a
- * payer it cannot name.
+ * A payment whose payer cannot be read is refused with 403. By the time it gets
+ * here it verified, so letting it through would serve an agent nobody checked.
+ * Requests without a payment header pass through: on a paid route x402 already
+ * answered them with 402, and on a free route there is nobody to check.
  *
  * If reputation cannot be read (Blockscout down), the gate fails CLOSED with
  * 503: an agent that cannot be checked is not served, and still pays nothing.
@@ -98,7 +100,8 @@ export function kyaGate(options: GateOptions = {}): RequestHandler {
 
     const payer = payerFromPaymentHeader(header)
     if (payer === null) {
-      next()
+      log('[kya] unreadable payer  403')
+      res.status(403).json({ error: 'KYA gate: payer cannot be identified, payment refused before settlement' })
       return
     }
 

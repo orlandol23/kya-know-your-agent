@@ -57,6 +57,7 @@ Se rodasse depois, o agente rejeitado já teria pago. A ordem é o que sustenta
 a frase "refused before settlement: paid nothing". O gate não confere a
 assinatura sobre o campo `from` porque o middleware de pagamento a jusante
 confere: um `from` forjado nunca liquida.
+**Corrigida em 31/12/2026: ver D20.**
 
 ## The 403 returns the whole signed attestation (O 403 devolve o atestado assinado inteiro)
 A recusa é ela própria verificável. O agente rejeitado pode conferir a
@@ -362,6 +363,32 @@ outra direção também: um cabeçalho forjado com hops extras não muda qual
 entrada o Express lê como IP do cliente. Se o serviço um dia ganhar outra
 camada de proxy na frente (um CDN, por exemplo), esse número precisa
 acompanhar, ou volta a errar o IP que conta.
+
+## D20: correction, the gate runs AFTER payment verification, 31/12/2026 (correção: o gate roda DEPOIS da verificação do pagamento)
+Corrige a entrada "The gate runs before the payment middleware". Ela dizia que
+não conferir a assinatura sobre o campo `from` era seguro, porque um `from`
+forjado nunca liquida. Isso está certo e continua certo. O raciocínio era
+**incompleto**: respondia "quem pode ser cobrado" e ficava em silêncio sobre
+"quem pode me fazer gastar". Um header que ninguém assinou disparava seis
+chamadas medidas ao Blockscout, em qualquer rota, inclusive nas que não existem.
+Quem achou foi a banca do hackathon.
+
+A ordem passou a ser `paymentMiddleware`, `kyaGate()`, handler, com o gate
+montado só na rota paga. A promessa "refused before settlement: paid nothing"
+não mudou, mudou o que a sustenta: antes era a ordem de montagem, agora é o
+fluxo do próprio x402-express, que só liquida resposta com status abaixo de 400.
+
+Duas consequências:
+
+  - Pagamento verificado cujo pagador não dá para ler agora é 403. Antes o gate
+    deixava passar, porque o middleware de pagamento ainda ia recusar. Depois da
+    troca não há mais ninguém para recusar.
+  - O facilitador simulado da demo passou a conferir a assinatura EIP-3009. Um
+    stub que aprova tudo esconderia a correção. As duas exceções são os
+    endereços publicados da demo cuja chave ninguém aqui tem, e estão nomeadas
+    em `demo/facilitator.ts`.
+
+O teste foi escrito antes da correção e falhou com 6 chamadas onde esperava 0.
 
 ## OFAC list: automated refresh, local lookup (Lista OFAC: refresh automatizado, consulta local)
 **Registrado como plano, ainda não construído.**
