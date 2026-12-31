@@ -19,12 +19,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, beforeEach, test } from 'node:test'
 
-import express from 'express'
+import type { FacilitatorClient } from '@x402/core/server'
+import { ExactEvmScheme } from '@x402/evm/exact/client'
+import { wrapFetchWithPayment, x402Client } from '@x402/fetch'
 import type { Address, Hex } from 'viem'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
-import { createSigner, wrapFetchWithPayment } from 'x402-fetch'
 
-import { stubFacilitator } from '../demo/facilitator.js'
+import { NETWORK, stubFacilitator } from '../demo/facilitator.js'
 import { buildPaidEndpoint } from '../demo/paid-endpoint.js'
 import { PAYMENT_HEADER, VERDICT_HEADER, type GateOptions } from '../src/gate.js'
 import { verify } from '../src/verify.js'
@@ -35,9 +36,10 @@ const CALLS_PER_VERIFY = 6
 
 const servers: Server[] = []
 let cacheDir = ''
-let facilitatorUrl: `${string}://${string}`
 let blockscoutCalls = 0
 let settlements = 0
+
+const facilitator: FacilitatorClient = stubFacilitator({ log: () => {}, onSettle: () => (settlements += 1) })
 
 function listen(server: Server): Promise<string> {
   servers.push(server)
@@ -52,8 +54,6 @@ before(async () => {
     res.setHeader('content-type', 'application/json')
     res.end(JSON.stringify({ status: '1', message: 'OK', result: [], transactions_count: '0' }))
   })
-  const facilitator = express().use(stubFacilitator({ log: () => {}, onSettle: () => (settlements += 1) }))
-  facilitatorUrl = (await listen(createServer(facilitator))) as `${string}://${string}`
 
   cacheDir = mkdtempSync(join(tmpdir(), 'kya-cache-'))
   delete process.env.KYA_OFFLINE
@@ -79,20 +79,26 @@ after(async () => {
 })
 
 function startEndpoint(gate: GateOptions = {}): Promise<string> {
-  const app = buildPaidEndpoint({ payTo: PAY_TO, facilitatorUrl, gate: { log: () => {}, ...gate } })
+  const app = buildPaidEndpoint({ payTo: PAY_TO, facilitator, gate: { log: () => {}, ...gate } })
   return listen(createServer(app))
 }
 
 const encode = (value: unknown): string => Buffer.from(JSON.stringify(value)).toString('base64')
 const randomHex = (bytes: number): Hex => `0x${randomBytes(bytes).toString('hex')}`
 
+/** What the endpoint asks for, exactly as its 402 quotes it, so a forgery fails on the signature alone. */
+async function quotedRequirements(url: string): Promise<unknown> {
+  const header = (await fetch(url)).headers.get('PAYMENT-REQUIRED')
+  assert.ok(header, 'the endpoint must quote a price')
+  return (JSON.parse(Buffer.from(header, 'base64').toString('utf8')) as { accepts: unknown[] }).accepts[0]
+}
+
 /** Everything a real payment has except a signature by `from`. Random payer, so no cache can answer. */
-function forgedPayment(): string {
+function forgedPayment(accepted: unknown): string {
   const now = Math.floor(Date.now() / 1000)
   return encode({
-    x402Version: 1,
-    scheme: 'exact',
-    network: 'base-sepolia',
+    x402Version: 2,
+    accepted,
     payload: {
       signature: randomHex(65),
       authorization: {
@@ -108,17 +114,19 @@ function forgedPayment(): string {
 }
 
 /** A real x402 client: gets the 402, signs the EIP-3009 authorization, retries. */
-async function payAndFetch(url: string, key: Hex = generatePrivateKey()): Promise<{ payer: Address; response: Response }> {
-  const signer = await createSigner('base-sepolia', key)
-  return { payer: privateKeyToAccount(key).address, response: await wrapFetchWithPayment(fetch, signer)(url) }
+async function payAndFetch(url: string, transport: typeof fetch = fetch): Promise<{ payer: Address; response: Response }> {
+  const account = privateKeyToAccount(generatePrivateKey())
+  const client = new x402Client().register(NETWORK, new ExactEvmScheme(account))
+  return { payer: account.address, response: await wrapFetchWithPayment(transport, client)(url) }
 }
 
 test('a payment nobody signed reaches Blockscout zero times', async () => {
   const base = await startEndpoint()
+  const accepted = await quotedRequirements(`${base}/chem`)
   const attempts = [
-    { name: 'well-formed, forged signature', path: '/chem', header: forgedPayment(), status: 402 },
+    { name: 'well-formed, forged signature', path: '/chem', header: forgedPayment(accepted), status: 402 },
     { name: 'only a payer address', path: '/chem', header: encode({ payload: { authorization: { from: randomHex(20) } } }), status: 402 },
-    { name: 'a route nobody charges for', path: '/not-a-route', header: forgedPayment(), status: 404 },
+    { name: 'a route nobody charges for', path: '/not-a-route', header: forgedPayment(accepted), status: 404 },
   ]
 
   for (const { name, path, header, status } of attempts) {
@@ -149,4 +157,17 @@ test('a signed payment from a trusted payer is served and settled once', async (
   assert.equal(response.headers.get(VERDICT_HEADER), 'trusted')
   assert.equal(((await response.json()) as { kya_score: number }).kya_score, 857)
   assert.equal(settlements, 1)
+})
+
+test('the gate judges the payer who signed, not one named in a v1 header', async () => {
+  const decoy = encode({ payload: { authorization: { from: ESTABLISHED } } })
+  const addDecoy: typeof fetch = (input, init) => {
+    const request = new Request(input, init)
+    if (request.headers.has(PAYMENT_HEADER)) request.headers.set('X-PAYMENT', decoy)
+    return fetch(request)
+  }
+  const { payer, response } = await payAndFetch(`${await startEndpoint()}/chem`, addDecoy)
+
+  assert.equal(response.status, 403)
+  assert.equal(((await response.json()) as { payer: string }).payer, payer)
 })

@@ -390,6 +390,28 @@ Duas consequências:
 
 O teste foi escrito antes da correção e falhou com 6 chamadas onde esperava 0.
 
+## D21: x402 v2, and one header only, 31/12/2026 (x402 v2, e um header só)
+`x402-express` e `x402-fetch` pararam na 1.2.0. O protocolo seguiu como v2, em
+`@x402/*`, com header novo (`PAYMENT-SIGNATURE`) e redes em CAIP-2. Um KYA preso
+ao v1 não enxerga o pagador de um cliente atual.
+
+A troca também resolve as dependências, que um `npm audit fix` não resolvia: a
+cadeia v1 trazia wagmi, WalletConnect e axios, que nada aqui usa. Medido em
+31/12/2026 com `npm audit`: de 40 pacotes afetados (28 altos, 1 crítico) para 0,
+e de 574 para 153 entradas no lockfile. O último aviso era o `ws`, que o viem
+2.58.18 fixa em 8.23.1; o `overrides` do `package.json` sobe para a 8.23.4 e sai
+quando o viem subir. Esses números andam com a base de avisos do GitHub.
+
+**O gate lê um header só.** Aceitar também o `X-PAYMENT` do v1 parecia gentileza
+e abria um desvio: o pagador assina um header com a carteira ruim, cita uma
+carteira boa no outro, e o gate julga o que ninguém verificou. O preço é que
+cliente v1 não passa, e está declarado no README. Pela mesma razão, payload com
+duas autorizações (EIP-3009 e Permit2) é recusado.
+
+**Limite novo do v2.** Os fluxos `upfront` e `escrow` liquidam antes de qualquer
+handler. Ali o 403 ainda nega o recurso, mas o dinheiro já saiu. A promessa
+"paid nothing" vale para o fluxo `authorization`, que é o padrão do `exact`.
+
 ## OFAC list: automated refresh, local lookup (Lista OFAC: refresh automatizado, consulta local)
 **Registrado como plano, ainda não construído.**
 
