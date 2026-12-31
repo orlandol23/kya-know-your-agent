@@ -45,7 +45,7 @@ payment layer being scored.
 ## Commands
 
 ```bash
-npm test                    # tsx --test, 6 tests, offline: no key, no network
+npm test                    # tsx --test, 9 tests: no key, no outside network
 npm run typecheck           # tsc --noEmit
 npm run start:offline       # GET /verify plus the demo UI at :3000
 npm run demo:agents:offline # two agents side by side
@@ -68,6 +68,9 @@ variable.
   ahead of the process-wide daily budget, so a limited request is never charged
   against it. `trust proxy` is set to one hop for Railway; changing the hosting
   means revisiting that number, or every caller lands in one bucket.
+- The gate mounts BEHIND the payment middleware and only on the paid route.
+  Ahead of it, a header nobody signed spends Blockscout credit.
+  `test/gate-order.test.ts` fails if that order comes back.
 - The gate fails closed and runs inside a seller's own process against their own
   key. Leave that property alone.
 - The OFAC list is a committed snapshot and goes stale. Refreshing it is an

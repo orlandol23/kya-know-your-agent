@@ -7,21 +7,21 @@
  *
  *   GET /chem?q=...      $0.001 USDC on Base Sepolia
  *
- * Middleware order is the product:
+ * The gate runs between verifying the payment and settling it:
  *
- *   app.use(kyaGate())               reads the payer from X-PAYMENT, 403 if suspicious
- *   app.use(paymentMiddleware(...))  x402-express: verify, then settle after the handler
- *   app.get('/chem', ...)            the resource
+ *   app.use(paymentMiddleware(...))            x402-express: is this payment signed
+ *   app.get('/chem', kyaGate(), handler)       who signed it, 403 if suspicious
  *
- * A 403 from the gate happens before x402-express ever runs, so the rejected
- * agent pays nothing. Reputation is read from Base MAINNET (the agent's real
- * history); the payment runs on Base SEPOLIA with the same address.
+ * x402-express settles only after a response below 400, so a 403 from the gate
+ * means the rejected agent pays nothing. Reputation is read from Base MAINNET
+ * (the agent's real history); the payment runs on Base SEPOLIA with the same
+ * address.
  *
  * Two modes, same gate, same x402-express middleware, same routes:
  *
  *   default   settlement SIMULATED. x402-express is pointed at a stub
- *             facilitator served by this same process: /verify says valid,
- *             /settle says success and moves nothing. No testnet funds needed.
+ *             facilitator served by this same process: /verify checks the
+ *             signature, /settle moves nothing. No testnet funds needed.
  *             The X-PAYMENT-RESPONSE header carries `simulated: true`.
  *   --real    settlement REAL through https://x402.org/facilitator on Base
  *             Sepolia. The paying wallet needs Sepolia USDC and DEMO_PAY_TO
@@ -81,11 +81,8 @@ export function buildPaidEndpoint(options: PaidEndpointOptions): express.Express
   const app = express()
   app.disable('x-powered-by')
 
-  // 1. Who is paying, and what have they done. 403 here costs the agent nothing.
-  app.use(kyaGate(options.gate))
-
-  // 2. x402: 402 with requirements when there is no payment; verify, then
-  //    settle once the handler has answered 2xx.
+  // 1. x402: 402 with requirements when there is no payment, 402 again when the
+  //    signature is not the payer's. Settles only after a response below 400.
   app.use(
     paymentMiddleware(
       options.payTo,
@@ -103,9 +100,10 @@ export function buildPaidEndpoint(options: PaidEndpointOptions): express.Express
     ),
   )
 
-  // 3. The resource. Only reached by a payer the gate let through, with a
-  //    payment x402-express verified.
-  app.get('/chem', (_req: Request, res: Response) => {
+  // 2. Who signed that payment, and what have they done. Scoped to the paid
+  //    route: a bare app.use() would also run on routes x402 does not guard,
+  //    where the header is still unverified. A 403 here is never settled.
+  app.get('/chem', kyaGate(options.gate), (_req: Request, res: Response) => {
     const kya = res.locals.kya as GateResult | undefined
     res.json({
       answer: answer(),

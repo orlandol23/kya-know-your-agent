@@ -1,7 +1,7 @@
 /**
  * npm test   ->   tsx --test
  *
- * The five things that would be silently wrong for a long time if they broke.
+ * Five things that would be silently wrong for a long time if they broke.
  * Everything runs OFFLINE against the committed fixtures: no Blockscout key, no
  * network, no .env. The attester key below is a fixed throwaway so a signature
  * assertion means the same thing on every machine.
@@ -12,7 +12,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import express, { type NextFunction, type Request, type Response } from 'express'
+import express, { type Request, type Response } from 'express'
 import { recoverMessageAddress, type Address } from 'viem'
 
 import { canonicalize, recoverAttester } from '../src/attest.js'
@@ -141,62 +141,66 @@ test('payerFromPaymentHeader returns null on every degenerate input', () => {
 })
 
 /* ── 5 ─────────────────────────────────────────────────────────────────────
- * The product claim: a 403 from the gate lands BEFORE the payment middleware,
- * so a refused agent pays nothing. Proven with a counter standing in for
- * x402-express, and with a passing verdict as the control: a counter that
- * stays at zero because nothing downstream ever runs would prove nothing.
+ * The gate's own contract, isolated from x402: a 403 stops everything mounted
+ * behind it, a pass runs it once. The passing verdict is the control, because a
+ * handler that never runs would leave the counter at zero for any reason.
+ * test/gate-order.test.ts proves the same gate inside the real x402 flow.
  */
-test('a 403 from the gate leaves the payment middleware at zero calls', async () => {
+test('a 403 from the gate stops the handler behind it, a pass runs it once', async () => {
   const suspicious = await offline(FRESH)
   const trusted = await offline(ESTABLISHED)
   assert.equal(suspicious.verdict.verdict, 'suspicious')
   assert.equal(trusted.verdict.verdict, 'trusted')
 
-  let downstreamCalls = 0
+  let handlerCalls = 0
   let current: Verification = suspicious
 
   const app = express()
-  app.use(kyaGate({ verify: async (_address: Address) => current, log: () => {} }))
-  app.use((_req: Request, _res: Response, next: NextFunction) => {
-    downstreamCalls += 1 // stands in for paymentMiddleware: verify, then settle
-    next()
-  })
-  app.get('/chem', (_req: Request, res: Response) => {
-    res.status(200).json({ ok: true })
-  })
+  app.get(
+    '/chem',
+    kyaGate({ verify: async (_address: Address) => current, log: () => {} }),
+    (_req: Request, res: Response) => {
+      handlerCalls += 1
+      res.status(200).json({ ok: true })
+    },
+  )
 
   const server = app.listen(0)
   await new Promise((resolve) => server.once('listening', resolve))
   const address = server.address()
   assert.ok(address !== null && typeof address === 'object')
   const url = `http://127.0.0.1:${address.port}/chem`
-  const paymentHeader = Buffer.from(
-    JSON.stringify({ payload: { authorization: { from: FRESH } } }),
-  ).toString('base64')
+  const encode = (value: unknown): string => Buffer.from(JSON.stringify(value)).toString('base64')
+  const pay = (header: string): Promise<globalThis.Response> => fetch(url, { headers: { [PAYMENT_HEADER]: header } })
+  const paymentHeader = encode({ payload: { authorization: { from: FRESH } } })
 
   try {
-    // 1. Refused payer: 403, and NOTHING downstream ran.
-    const refused = await fetch(url, { headers: { [PAYMENT_HEADER]: paymentHeader } })
+    // 1. Refused payer: 403, and the handler never ran.
+    const refused = await pay(paymentHeader)
     assert.equal(refused.status, 403)
-    assert.equal(downstreamCalls, 0, 'payment middleware ran despite a 403')
+    assert.equal(handlerCalls, 0, 'the handler ran despite a 403')
     assert.equal(refused.headers.get(VERDICT_HEADER), 'suspicious')
     const body = (await refused.json()) as { payer: string; reason: string; attestation: unknown }
     assert.equal(body.payer, FRESH)
     assert.ok(body.attestation, 'the refusal must carry the signed attestation')
     assert.match(body.reason, /no track record/)
 
-    // 2. CONTROL: an accepted payer must reach it, or assertion 1 is vacuous.
+    // 2. A payment whose payer cannot be read is refused too: nobody was checked.
+    const unreadable = await pay(encode({ payload: { transaction: 'not an EVM authorization' } }))
+    assert.equal(unreadable.status, 403)
+    assert.equal(handlerCalls, 0, 'an unidentified payer was served')
+
+    // 3. CONTROL: an accepted payer must reach it, or the zeros above are vacuous.
     current = trusted
-    const served = await fetch(url, { headers: { [PAYMENT_HEADER]: paymentHeader } })
+    const served = await pay(paymentHeader)
     assert.equal(served.status, 200)
     assert.equal(served.headers.get(VERDICT_HEADER), 'trusted')
-    assert.equal(downstreamCalls, 1, 'an accepted payer must reach the payment middleware')
+    assert.equal(handlerCalls, 1)
 
-    // 3. No payment header: passes through, so x402 can answer 402 with the price.
-    const quoted = await fetch(url)
-    assert.equal(quoted.status, 200)
-    assert.equal(downstreamCalls, 2)
-    assert.equal(quoted.headers.get(VERDICT_HEADER), null, 'no payer means no verdict')
+    // 4. No payment header: nobody to check, and no verdict claimed.
+    const unpaid = await fetch(url)
+    assert.equal(unpaid.status, 200)
+    assert.equal(unpaid.headers.get(VERDICT_HEADER), null, 'no payer means no verdict')
   } finally {
     await new Promise((resolve) => server.close(resolve))
   }
